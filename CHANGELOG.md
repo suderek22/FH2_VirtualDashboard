@@ -11,14 +11,7 @@
 - ABS, traction control and STM fields now read the local player profile used by the Difficulty menu. Hardware can use false to light an off-warning icon.
 - Added foreground keyboard state and press counters to /api/hardware for eight hardware control keys.
 - Added the native music playhead and playback state to /api/radio.
-
-- Nitro gauge: pink, four even sections, left of the speedometer. It reads the tank from FnFNitro 1.4.0 (optional; the gauge stays hidden if FnFNitro is not installed).
-- Empty tank: the gauge shows a red outline. It pulses for 2 seconds when the tank runs out (or until it refills), then stays solid while the tank is empty.
-- Turbo gauge: small gauge (-1 to 3 bar) at the top right of the RPM gauge. It appears once a non-zero boost is read and stays until the next car change, game start or page refresh, so cars without a turbo never show it.
-- Two new Mods menu settings, "Dashboard nitro gauge" and "Dashboard turbo gauge" (ini: `NitroGauge`, `TurboGauge`, default 1). They only show or hide the gauges; telemetry is always read.
-- `/api` JSON has a new `nitro` field (0-100, -1 when FnFNitro is not loaded). The raw telemetry list shows "Nitro tank (%)".
-- The speedometer and RPM dials are drawn about 12% smaller while their extra gauge is enabled.
-- Automatic update check through the Mod Platform (GitHub: suderek22/FH2_VirtualDashboard).
+- Added a radio progress bar with elapsed and total time to the dashboard.
 
 ## v1.3.6 (changes since v1.2.0)
 
@@ -40,6 +33,14 @@ Forza Horizon 2 has no turn signals of its own. The ones in this game come from 
 - To find the player's car without the HUD hook, ExtraOptions uses `*(game + 0x34ABA60)` as the player manager, calls `game + 0x21E0C0(manager, 0)` for the player and `game + 0x2DA060(player, &car)` for the car (vtable `game + 0x2C5CB80`; release through vtable slot `+0x18`). VirtualDashboard logs both addresses once (`Player car ..., HUD car ...`); they were identical.
 - Extra Options needs a hold of 0.5 s on D-pad left/right to start a signal (up for hazards); a tap keeps the vanilla radio action.
 ## v1.2.0
+
+- Nitro gauge: pink, four even sections, left of the speedometer. It reads the tank from FnFNitro 1.4.0 (optional; the gauge stays hidden if FnFNitro is not installed).
+- Empty tank: the gauge shows a red outline. It pulses for 2 seconds when the tank runs out (or until it refills), then stays solid while the tank is empty.
+- Turbo gauge: small gauge (-1 to 3 bar) at the top right of the RPM gauge. It appears once a non-zero boost is read and stays until the next car change, game start or page refresh, so cars without a turbo never show it.
+- Two new Mods menu settings, "Dashboard nitro gauge" and "Dashboard turbo gauge" (ini: `NitroGauge`, `TurboGauge`, default 1). They only show or hide the gauges; telemetry is always read.
+- `/api` JSON has a new `nitro` field (0-100, -1 when FnFNitro is not loaded). The raw telemetry list shows "Nitro tank (%)".
+- The speedometer and RPM dials are drawn about 12% smaller while their extra gauge is enabled.
+- Automatic update check through the Mod Platform (GitHub: suderek22/FH2_VirtualDashboard).
 
 ## v1.1.0
 

@@ -14,6 +14,12 @@ canvas{width:min(46vw,380px);height:min(46vw,380px)}
 #gearlbl{opacity:.6;letter-spacing:.2em;font-size:12px}#gear.sp{font-size:min(18vw,90px)}
 #rev{display:none;width:min(98vw,150vh,1000px);height:auto}
 #radio{text-align:center;color:#8fd3ff;font-size:14px;margin:0 0 8px}
+#radioProgress{max-width:320px;margin:0 auto 8px;color:#aab8ca;font-size:12px;font-variant-numeric:tabular-nums}
+#radioProgress:not([hidden]){display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:8px}
+#radioBar{width:100%;height:4px;appearance:none;border:0;border-radius:4px;overflow:hidden;background:#283344;color:#8fd3ff}
+#radioBar::-webkit-progress-bar{background:#283344}
+#radioBar::-webkit-progress-value{background:#8fd3ff}
+#radioBar::-moz-progress-bar{background:#8fd3ff}
 #car{text-align:center;font-size:min(7vw,34px);font-weight:600;margin:6px 0 14px}
 table{width:100%;border-collapse:collapse;font-size:15px}
 td{padding:6px 8px;border-top:1px solid #1d2433}
@@ -26,6 +32,7 @@ td:last-child{text-align:right;font-variant-numeric:tabular-nums;color:#8fd3ff}
 <canvas id="rpm" width="600" height="600"></canvas><canvas id="rev" width="1200" height="560"></canvas></div>
 <div id="car">Waiting for the game...</div>
 <div id="radio" hidden></div>
+<div id="radioProgress" hidden><span id="radioElapsed"></span><progress id="radioBar" aria-label="Song progress"></progress><span id="radioDuration"></span></div>
 
 <div id="rawbtn"><button id="tog" aria-label="Show raw values"><svg viewBox="0 0 24 24" width="26" height="26"><path d="M5 9l7 7 7-7" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div>
 <table id="raw" style="display:none"></table>
@@ -346,6 +353,27 @@ function poll(){
   draw();setTimeout(poll,1000);
  });
 }
+function formatRadioTime(seconds){
+ var whole=Math.floor(seconds),minutes=Math.floor(whole/60),remainder=whole%60;
+ return (minutes<10?'0':'')+minutes+':'+(remainder<10?'0':'')+remainder;
+}
+function updateRadioProgress(radio){
+ var progress=document.getElementById('radioProgress');
+ if(!radio||!radio.enabled||!Number.isFinite(radio.elapsedSeconds)||
+    radio.elapsedSeconds<0||!Number.isFinite(radio.durationSeconds)||radio.durationSeconds<=0){
+  progress.hidden=true;
+  return;
+ }
+ var duration=radio.durationSeconds,elapsed=Math.min(radio.elapsedSeconds,duration);
+ var bar=document.getElementById('radioBar');
+ bar.max=duration;
+ bar.value=elapsed;
+ var elapsedText=formatRadioTime(elapsed),durationText=formatRadioTime(duration);
+ document.getElementById('radioElapsed').textContent=elapsedText;
+ document.getElementById('radioDuration').textContent=durationText;
+ bar.setAttribute('aria-valuetext',elapsedText+' of '+durationText);
+ progress.hidden=false;
+}
 function pollRadio(){
  var display=document.getElementById('radio');
  fetch('/api/radio',{cache:'no-store'}).then(function(response){
@@ -356,7 +384,8 @@ function pollRadio(){
   var track=radio&&[radio.artist,radio.title].filter(Boolean).join(' - ');
   display.textContent=radio?(radio.enabled?[radio.station,track].filter(Boolean).join(' | '):'Radio off'):'';
   display.hidden=!display.textContent;
- }).catch(function(){display.hidden=true;}).then(function(){setTimeout(pollRadio,500);});
+  updateRadioProgress(radio);
+ }).catch(function(){display.hidden=true;updateRadioProgress(null);}).then(function(){setTimeout(pollRadio,500);});
 }
 draw();poll();pollRadio();setInterval(draw,33);
 </script></body></html>

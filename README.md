@@ -31,7 +31,7 @@ A mod for Forza Horizon 2 (Azimuth 1.0.0.64) that serves a live dashboard on you
 2. Copy the `fh2-mods` folder from this package into the folder that contains your FH2 Mod Platform. Allow merging. This places `VirtualDashboard.dll` and `VirtualDashboard.ini` in your existing `fh2-mods` folder.
 3. Start the game. The log (`fh2-mods\platform.log`) should show `[VirtualDashboard] 1.4.0 registered`.
 4. Allow `azimuth` through Windows Firewall for **private** networks when prompted. If the prompt didn't appear, allow it manually in Windows Defender Firewall.
-5. Find your PC's IPv4 address (`ipconfig`) and open `http://<PC-IP>:8080/` on your phone, for example `http://192.168.178.85:8080/`.
+5. Find your PC's IPv4 address (`ipconfig`) and open `http://<PC-IP>:8080/` on your phone.
 
 ## Settings
 
