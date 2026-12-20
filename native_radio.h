@@ -11,6 +11,8 @@ struct RadioSample {
     std::array<char, 256> station{};
     std::array<char, 256> title{};
     std::array<char, 256> artist{};
+    std::array<char, 256> trackId{};
+    float durationSeconds{};
     bool enabled{};
 };
 

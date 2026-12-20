@@ -5,6 +5,11 @@
 
 #include <algorithm>
 #include <cstring>
+#include <charconv>
+#include <filesystem>
+#include <fstream>
+#include <map>
+#include <string>
 #include <mutex>
 
 // Native paths identified by FH2-RadioWheel (same Azimuth build).
@@ -25,11 +30,72 @@ struct HudMetadata {
     std::array<char, 256> station{};
     std::array<char, 256> title{};
     std::array<char, 256> artist{};
+    std::uint64_t observed{};
 };
 
 std::mutex metadata_mutex;
 HudMetadata metadata;
 std::array<char, 256> previous_station;
+
+struct CatalogTrack {
+    std::string artist;
+    std::string id;
+    float duration{};
+    bool ambiguous{};
+};
+std::map<std::pair<std::string, std::string>, CatalogTrack> catalog;
+
+// The game data uses XML-like attributes and also allows literal ampersands.
+std::string attribute(std::string_view line, std::string_view name) {
+    const auto token = std::string(" ") + std::string(name) + '=' + '"';
+    const auto pos = line.find(token);
+    if (pos == std::string_view::npos) return {};
+    const auto begin = pos + token.size();
+    const auto end = line.find('"', begin);
+    if (end == std::string_view::npos) return {};
+    std::string value(line.substr(begin, end - begin));
+    constexpr std::pair<const char*, char> entities[] = {
+        {"&quot;", '"'}, {"&apos;", 39}, {"&lt;", '<'}, {"&gt;", '>'}, {"&amp;", '&'}
+    };
+    for (const auto& pair : entities) {
+        std::size_t index = 0;
+        while ((index = value.find(pair.first, index)) != std::string::npos) {
+            value.replace(index, std::strlen(pair.first), 1, pair.second);
+            ++index;
+        }
+    }
+    return value;
+}
+
+void load_catalog(const wchar_t* game_dir) {
+    if (!game_dir || !*game_dir) return;
+    std::ifstream input(std::filesystem::path(game_dir) / L"media/audio/RadioInfo_EN.xml");
+    std::string line, station;
+    while (std::getline(input, line)) {
+        if (line.find("<RadioStation ") != std::string::npos) station = attribute(line, "Name");
+        if (line.find("</RadioStation>") != std::string::npos) station.clear();
+        if (station.empty() || line.find("<Entry ") == std::string::npos) continue;
+        auto title = attribute(line, "DisplayName");
+        auto artist = attribute(line, "Artist");
+        auto id = attribute(line, "SoundName");
+        if (title.empty() || artist.empty() || id.empty()) continue;
+        int ms = 0;
+        const auto length = attribute(line, "SampleLength");
+        std::from_chars(length.data(), length.data() + length.size(), ms);
+        auto [it, inserted] = catalog.try_emplace({station, title}, CatalogTrack{
+            artist, id, static_cast<float>(ms) / 1000.0f});
+        if (!inserted && (artist != it->second.artist || id != it->second.id))
+            it->second.ambiguous = true;
+    }
+}
+
+template<std::size_t Size>
+void copy_catalog_text(std::array<char, Size>& output, const std::string& value) {
+    if (value.size() < Size &&
+        MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, value.data(),
+                            static_cast<int>(value.size()), nullptr, 0))
+        std::memcpy(output.data(), value.c_str(), value.size() + 1);
+}
 
 template<typename T>
 T read(const void* base, std::uintptr_t offset) {
@@ -102,23 +168,32 @@ struct ObserveProperty {
     static inline Callback original{};
 
     static void changed(void* control, void* property) {
-        original(control, property);
+        // The game has already assigned the fields at each call site.
         HudMetadata fresh;
         read_hud_text(control, 0x120, fresh.station);
         read_hud_text(control, 0x128, fresh.artist);
         read_hud_text(control, 0x130, fresh.title);
-        std::lock_guard lock(metadata_mutex);
-        if constexpr (Site == kStationChanged) {
+        {
+            std::lock_guard lock(metadata_mutex);
             if (fresh.station != metadata.station) {
-                fresh.title = {};
-                fresh.artist = {};
+                metadata = {};
+                metadata.station = fresh.station;
             }
-        } else if (fresh.station != metadata.station) {
-            // Each property can change before the corresponding track/artist pair arrives.
-            if constexpr (Site == kTrackChanged) fresh.artist = {};
-            else fresh.title = {};
+            if (fresh.title[0] && (fresh.title != metadata.title || Site == kTrackChanged))
+                metadata.observed = GetTickCount64();
+            if constexpr (Site == kArtistChanged) {
+                metadata.artist = fresh.artist;
+                if (fresh.title[0]) metadata.title = fresh.title;
+            } else if constexpr (Site == kTrackChanged) {
+                metadata.title = fresh.title;
+                if (fresh.artist[0]) metadata.artist = fresh.artist;
+                if (!fresh.title[0]) metadata.artist = {};
+            } else {
+                if (fresh.title[0]) metadata.title = fresh.title;
+                if (fresh.artist[0]) metadata.artist = fresh.artist;
+            }
         }
-        metadata = fresh;
+        original(control, property);
     }
 
     static void install(const FH2ModApi* api, FH2Mod* mod) {
@@ -142,6 +217,7 @@ bool verify_radio_getter(const std::uint8_t* game) {
 
 bool install_radio_observer(const FH2ModApi* api, FH2Mod* mod, const std::uint8_t* game) {
     if (!verify_radio_getter(game)) return false;
+    load_catalog(api->game_dir);
     game_base = game;
     if (api->hook_call) {
         ObserveProperty<kArtistChanged>::install(api, mod);
@@ -156,17 +232,29 @@ RadioSample read_radio() {
     if (!game_base) return sample;
     guarded_selection(sample);
     std::lock_guard lock(metadata_mutex);
+    if (sample.stationId != previous_station) {
+        if (sample.stationId != metadata.station || !sample.enabled) metadata = {};
+        previous_station = sample.stationId;
+    }
     if (sample.enabled) {
         sample.station = sample.stationId;
         if (sample.stationId == metadata.station) {
             sample.title = metadata.title;
             sample.artist = metadata.artist;
+            const auto entry = catalog.find({sample.stationId.data(), sample.title.data()});
+            if (entry != catalog.end() && !entry->second.ambiguous) {
+                const auto& track = entry->second;
+                if (track.duration > 0 && metadata.observed &&
+                    GetTickCount64() - metadata.observed > (track.duration + 5.0f) * 1000.0f) {
+                    sample.title = {};
+                    sample.artist = {};
+                } else {
+                    if (!sample.artist[0]) copy_catalog_text(sample.artist, track.artist);
+                    copy_catalog_text(sample.trackId, track.id);
+                    sample.durationSeconds = track.duration;
+                }
+            }
         }
-    }
-    // A previous visit's HUD metadata must never reappear after tuning away.
-    if (sample.stationId != previous_station) {
-        if (sample.stationId != metadata.station || !sample.enabled) metadata = {};
-        previous_station = sample.stationId;
     }
     return sample;
 }

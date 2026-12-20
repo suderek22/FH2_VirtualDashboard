@@ -82,11 +82,13 @@ Created by suderek. [Visit FH2mods](https://fh2mods.com/)
 
 ## 1.5.0 development telemetry
 
-- `/api` retains the browser's legacy fields and adds sample identity, ignition and fuel readings.
-- `/api/hardware` shares the vehicle sample ID and timestamp, with compact JSON for external gauges.
-- `/api/radio` reads station selection and observes title and artist changes from the native HUD. Track fields can remain null until the game publishes them. Track identity, album and playback details are currently unavailable.
-- `/api/info` reports the schema version, configured intervals and vehicle expiry.
+- /api and /api/hardware report gear as -1 for Reverse, 0 for Neutral, and the forward gear number otherwise. gearDisplay is the matching display label and gearRaw preserves the original game value.
+- /api/hardware shares the vehicle sample ID and timestamp, with compact JSON for external gauges.
+- /api/radio reads station selection and observes title and artist changes from the native HUD. When the game announces a title with no artist, an unambiguous station/title match in the installed RadioInfo_EN.xml supplies the artist, sound key and catalog duration. Elapsed time and live playback status are unavailable.
+- /api/info reports the schema version, configured intervals and freshness settings.
 
-VirtualDashboard reads the effective native cockpit power output when it is freshly available and uses the native presentation flag otherwise. Check `ignitionSource` to see which reading was available. Cockpit power can stay off through cranking. `engineRunning` is an RPM observation (at least 300 RPM) while `engineStarting` is null until a confirmed source exists. `fuelLevel` is the normalized native cockpit fuel gauge in percent.
+VirtualDashboard reads the effective native cockpit power output when freshly available. Check ignitionSource for the reading in use. fuelLevel is the normalized native cockpit fuel gauge in percent.
 
-Optional INI settings under `[VirtualDashboard]` are `TelemetryIntervalMs=30`, `RadioIntervalMs=500` and `HardwareAPI=1`. Vehicle telemetry expires after 250 ms without a fresh HUD sample, including menus where the HUD stops updating.
+A companion build exposing FH2ANNAEngineControl_ReadTelemetryV1 adds wiper mode, cruise and driver override, adaptive cruise selection, instrumented parking ends and detected obstacle gaps, transmission and drive mode, selector position, launch control, emergency signals and cranking. Cruise set speed is m/s. Parking gaps are meters and null when no obstacle is detected. Wiper mode describes the selected setting. Both manual and automatic modes use native vehicle telemetry even without the bridge.
+
+INI options under [VirtualDashboard] include TelemetryIntervalMs=30, RadioIntervalMs=500, HardwareAPI=1 and HoldTelemetryInMenus=1. The default retains the last vehicle and radio readings when the HUD stops updating. Held snapshots set stale=true and keep their original timestamps. The watchdog never refreshes held data from cached car pointers. Disable the option in MODS or the INI to restore invalidation after 250 ms.

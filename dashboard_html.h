@@ -270,7 +270,7 @@ function draw(){
  applyLayout();
  var v=d&&d.valid?d:{speed:0,rpm:0,redline:6500,limiter:8000,gear:0};
  var k=mph?2.2369363:3.6,sp=v.speed*k;
- var g=v.gear;gearTxt=!ok||!v.valid?'-':(g<=0?'R':String(g));
+ var g=v.gear;gearTxt=!ok||!v.valid?'-':(v.gearDisplay|| (g<=0?'R':String(g)));
  if(layout===2){revuelto(v,sp);return;}
  while(sp>spdMax&&testLevel()<0)spdMax+=50;
  dial(document.getElementById('spd'),sp,spdMax,spdMax>400?100:50,'',gearSpd?'GEAR':(mph?'MPH':'KM/H'),0);
@@ -322,7 +322,7 @@ function poll(){
    nitroPrev=j.nitro;
   }else nitroPrev=-1;
   document.getElementById('car').textContent=j.valid?pretty(j.car):'Waiting for a car in the game...';
-  document.getElementById('status').textContent='Connected';
+  document.getElementById('status').textContent=j.stale?'Holding last readings':'Connected';
   document.getElementById('lt').className=(j.valid&&j.lights)?'on':'';var ib=j.valid?(j.ind|0):0;document.getElementById('indL').setAttribute('class',((ib&1)&&(Date.now()%600<300))?'on':'');document.getElementById('indR').setAttribute('class',((ib&2)&&(Date.now()%600<300))?'on':'');rows(j);draw();setTimeout(poll,60);
  }).catch(function(){
   ok=false;d=null;document.getElementById('status').textContent='Connection lost, retrying...';

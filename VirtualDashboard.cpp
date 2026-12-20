@@ -24,6 +24,7 @@
 #include "dashboard_html.h"
 #include "favicon_png.h"
 #include "native_radio.h"
+#include "engine_telemetry.h"
 #include "telemetry_json.h"
 
 extern "C" IMAGE_DOS_HEADER __ImageBase;
@@ -34,6 +35,7 @@ constexpr char kVersion[] = VIRTUAL_DASHBOARD_VERSION;
 constexpr char kNitroKey[] = "NitroGauge";
 constexpr char kTurboKey[] = "TurboGauge";
 constexpr char kLayoutKey[] = "DashboardLayout";
+constexpr char kHoldKey[] = "HoldTelemetryInMenus";
 constexpr char kSettingKey[] = "DashEnabled";
 
 // Inside the HUD speedometer update: rax = car-state object, rdi = HUD
@@ -78,6 +80,8 @@ struct Telemetry {
     int gear = 0;
     int lights = 0;
     int ind = 0;
+    bool engine_control_sample = false;
+    engine_telemetry::Snapshot engine_control;
     int native_ignition = -1, cockpit_power = -1;
     int abs = 0, tcs = 0, stm = 0;
     float clutch = 0, handbrake = 0, torque = 0;
@@ -92,6 +96,7 @@ FH2Mod* g_mod = nullptr;
 std::uint8_t* g_exe = nullptr;
 std::filesystem::path g_ini_path;
 std::atomic<bool> g_enabled{true};
+std::atomic<bool> g_hold_telemetry{true};
 std::atomic<int> g_port{8080};
 std::atomic<bool> g_show_nitro{true};
 std::atomic<bool> g_show_turbo{true};
@@ -109,6 +114,9 @@ int g_telemetry_interval = 30, g_radio_interval = 500;
 constexpr std::uint64_t kExpiryMs = 250;
 bool g_hardware_enabled = true;
 bool g_vehicle_valid = false, g_radio_valid = false;
+bool g_vehicle_held = false, g_radio_held = false;
+Telemetry g_last_vehicle;
+RadioSample g_last_radio_sample;
 const void* g_car = nullptr;
 const void* g_car_state = nullptr;
 char g_logged_name[64] = {};
@@ -245,37 +253,108 @@ void add_envelope(JsonObject& json, bool valid, std::uint64_t sequence, std::uin
     json.text("dataSource", "live");
 }
 
+bool read_engine_control(const void* car, engine_telemetry::Snapshot& snapshot) {
+    using Read = int (*)(const void*, engine_telemetry::Snapshot*, std::uint32_t);
+    const auto module = GetModuleHandleW(L"FH2ANNAEngineControl.dll");
+    if (!module) return false;
+    const auto read = reinterpret_cast<Read>(
+        GetProcAddress(module, "FH2ANNAEngineControl_ReadTelemetryV1"));
+    if (!read) return false;
+    __try {
+        return read(car, &snapshot, sizeof snapshot) != 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+void add_engine_control(JsonObject& json, const engine_telemetry::Snapshot& sample) {
+    json.boolean("engineControlTelemetry", true);
+    const auto optional_bool = [&](const char* key, int value) {
+        if (value >= 0) json.boolean(key, value != 0);
+        else json.null(key);
+    };
+    const auto optional_number = [&](const char* key, float value) {
+        if (value >= 0.0f) json.number(key, value);
+        else json.null(key);
+    };
+    const auto option = [&](const char* key, int value, const auto& names) {
+        if (value >= 0 && static_cast<std::size_t>(value) < std::size(names))
+            json.text(key, names[value]);
+        else json.null(key);
+    };
+
+    constexpr const char* wipers[]{"auto", "off", "low", "high"};
+    constexpr const char* parking[]{"off", "rear", "all"};
+    constexpr const char* transmission[]{"unknown", "automatic", "manual", "manual_with_clutch"};
+    constexpr const char* drive_mode[]{"eco", "normal", "sport", "auto"};
+    option("wiperMode", sample.wipers, wipers);
+    option("parkingSensorMode", sample.parkingMode, parking);
+    option("transmissionMode", sample.transmission, transmission);
+    option("driveMode", sample.driveMode, drive_mode);
+    switch (sample.selector) {
+        case 0: json.text("gearSelectorPosition", "R"); break;
+        case 1: json.text("gearSelectorPosition", "D"); break;
+        case 9: json.text("gearSelectorPosition", "N"); break;
+        default: json.null("gearSelectorPosition"); break;
+    }
+    optional_bool("cruiseControlAvailable", sample.cruiseAvailable);
+    optional_bool("cruiseControlActive", sample.cruiseActive);
+    optional_bool("adaptiveCruiseEnabled", sample.adaptiveCruise);
+    optional_bool("cruiseControlDriverOverride", sample.cruiseOverride);
+    optional_number("cruiseControlSetSpeed", sample.cruiseTarget);
+    optional_bool("parkingSensorFrontActive", sample.parkingMode < 0 ? -1 : sample.parkingFrontActive);
+    optional_bool("parkingSensorRearActive", sample.parkingMode < 0 ? -1 : sample.parkingRearActive);
+    optional_number("parkingSensorFrontGap", sample.parkingFrontGap);
+    optional_number("parkingSensorRearGap", sample.parkingRearGap);
+    optional_bool("launchControlArmed", sample.launchArmed);
+    optional_bool("emergencyBrakingSignal", sample.emergencyBraking);
+    optional_bool("emergencyHazards", sample.emergencyHazards);
+}
+
 // Both vehicle endpoints share one sequence and observation time.
-void publish(const Telemetry& t, std::uint64_t now) {
+void publish(const Telemetry& t, std::uint64_t now, bool held = false) {
     JsonObject json;
     add_envelope(json, t.valid, ++g_sequence, now);
     json.text("gameState", "unknown");
-    const int ignition = t.cockpit_power >= 0 ? t.cockpit_power : t.native_ignition;
+    json.boolean("stale", held);
+    const int engine_phase = t.engine_control_sample ? t.engine_control.ignition : -1;
+    const int ignition = t.cockpit_power >= 0 ? t.cockpit_power :
+                         engine_phase >= 0 ? (engine_phase == 1) : t.native_ignition;
     json.text("ignitionState", ignition < 0 ? "unknown" : ignition ? "on" : "off");
     if (t.cockpit_power >= 0) {
         json.text("ignitionSource", "cockpit_power");
         json.boolean("cockpitPowered", t.cockpit_power != 0);
     } else {
-        if (t.native_ignition >= 0) json.text("ignitionSource", "native_presentation_flag");
+        if (engine_phase >= 0) json.text("ignitionSource", "engine_control");
+        else if (t.native_ignition >= 0) json.text("ignitionSource", "native_presentation_flag");
         else json.null("ignitionSource");
         json.null("cockpitPowered");
     }
     // The drivetrain RPM may persist after presentation switches off. Publish
     // running only as an RPM-based observation independent of the ignition flag.
-    if (t.valid && std::isfinite(t.rpm) && t.rpm >= 0.0f) {
+    if (t.valid && (engine_phase == 0 || engine_phase == 2)) {
+        json.boolean("engineRunning", false);
+    } else if (t.valid && std::isfinite(t.rpm) && t.rpm >= 0.0f) {
         json.boolean("engineRunning", t.rpm >= 300.0f / 9.5492966f);
     } else {
         json.null("engineRunning");
     }
-    json.null("engineStarting");
-    json.null("gearDisplay");
+    if (engine_phase >= 0) json.boolean("engineStarting", engine_phase == 2);
+    else json.null("engineStarting");
+    if (t.engine_control_sample) add_engine_control(json, t.engine_control);
+    else json.boolean("engineControlTelemetry", false);
+    const int decoded_gear = t.gear == 9 ? 0 : t.gear == 0 ? -1 : t.gear;
+    if (t.valid) json.text("gearDisplay", decoded_gear < 0 ? "R" :
+                            decoded_gear == 0 ? "N" : std::to_string(decoded_gear));
+    else json.null("gearDisplay");
     if (t.valid) {
         json.text("car", t.car);
         json.number("speed", clean(t.speed));
         json.number("rpm", clean(t.rpm) * 9.5492966f);
         json.number("redline", clean(t.redline) * 9.5492966f);
         json.number("limiter", clean(t.limiter) * 9.5492966f);
-        json.number("gear", t.gear);
+        json.number("gear", decoded_gear);
+        json.number("gearRaw", t.gear);
         if (t.fuel_level >= 0) json.number("fuelLevel", t.fuel_level);
         else json.null("fuelLevel");
         json.number("throttle", clean(t.throttle));
@@ -316,12 +395,15 @@ void publish(const Telemetry& t, std::uint64_t now) {
     }
     g_json = json.finish();
     g_vehicle_valid = t.valid;
+    g_vehicle_held = held;
 }
 
-void publish_radio(const RadioSample& sample, std::uint64_t now) {
+void publish_radio(const RadioSample& sample, std::uint64_t now, bool held = false) {
     g_radio_valid = sample.stationId[0] != 0;
     JsonObject json;
     add_envelope(json, g_radio_valid, ++g_radio_sequence, now);
+    json.boolean("stale", held);
+    g_radio_held = held;
     JsonObject radio;
     if (g_radio_valid) radio.boolean("enabled", sample.enabled);
     else radio.null("enabled");
@@ -329,8 +411,10 @@ void publish_radio(const RadioSample& sample, std::uint64_t now) {
     radio.optional_text("station", sample.station.data());
     radio.optional_text("title", sample.title.data());
     radio.optional_text("artist", sample.artist.data());
-    radio.null("trackId");
+    radio.optional_text("trackId", sample.trackId.data());
     radio.null("album");
+    if (sample.durationSeconds > 0) radio.number("durationSeconds", sample.durationSeconds);
+    else radio.null("durationSeconds");
     if (g_radio_valid && !sample.enabled) radio.boolean("playing", false);
     else radio.null("playing");
     json.object("radio", radio);
@@ -425,7 +509,7 @@ void hud_hook(FH2Context* ctx, void*) {
     if (!changed && now - g_last_sample < static_cast<unsigned>(g_telemetry_interval)) return;
     Telemetry t;
     if (!read_sample(car, state, &t)) {
-        invalidate(now);
+        if (!g_hold_telemetry.load()) invalidate(now);
         return;
     }
     if (changed) {
@@ -443,10 +527,13 @@ void hud_hook(FH2Context* ctx, void*) {
     t.ind = latched_signals(now);
     fill_world(t);
     t.nitro = read_nitro();
+    t.engine_control_sample = read_engine_control(car, t.engine_control);
+    g_last_vehicle = t;
     publish(t, now);
-    if (!g_last_radio || now - g_last_radio >= static_cast<unsigned>(g_radio_interval)) {
+    if (g_radio_held || !g_last_radio || now - g_last_radio >= static_cast<unsigned>(g_radio_interval)) {
         g_last_radio = now;
-        publish_radio(read_radio(), now);
+        g_last_radio_sample = read_radio();
+        publish_radio(g_last_radio_sample, now);
     }
     if (std::strcmp(g_logged_name, t.car) != 0) {
         std::memcpy(g_logged_name, t.car, sizeof(g_logged_name));
@@ -460,7 +547,16 @@ void watchdog() {
         std::this_thread::sleep_for(std::chrono::milliseconds(25));
         std::lock_guard lock(g_sample_mutex);
         const auto now = GetTickCount64();
-        if (!g_enabled.load() || now - g_last_sample > kExpiryMs) invalidate(now);
+        if (!g_enabled.load() || !g_hold_telemetry.load()) {
+            if (!g_enabled.load() || now - g_last_sample > kExpiryMs) invalidate(now);
+        } else if (now - g_last_sample > kExpiryMs) {
+            g_car = nullptr;
+            g_car_state = nullptr;
+            g_cockpit_observed = 0;
+            g_sig_seen = {};
+            if (g_vehicle_valid && !g_vehicle_held) publish(g_last_vehicle, g_last_sample, true);
+            if (g_radio_valid && !g_radio_held) publish_radio(g_last_radio_sample, g_last_radio, true);
+        }
     }
 }
 
@@ -594,6 +690,7 @@ void handle_client(SOCKET s) {
             info.number("telemetryIntervalMs", g_telemetry_interval);
             info.number("radioIntervalMs", g_radio_interval);
             info.number("vehicleExpiryMs", kExpiryMs);
+            info.boolean("holdTelemetryInMenus", g_hold_telemetry.load());
             info.text("ignitionSource", "cockpit_power_or_native_presentation_flag");
             info.text("engineRunningSource", "rpm_at_least_300");
             info.text("radioSource", "native_station_and_hud");
@@ -653,6 +750,12 @@ void on_enabled_changed(void*, const char* key, int value) {
                                value ? L"1" : L"0", g_ini_path.c_str());
 }
 
+void on_hold_changed(void*, const char*, int value) {
+    g_hold_telemetry.store(value != 0);
+    WritePrivateProfileStringW(L"VirtualDashboard", L"HoldTelemetryInMenus",
+                               value ? L"1" : L"0", g_ini_path.c_str());
+}
+
 void on_gauge_changed(void*, const char* key, int value) {
     if (!key) return;
     const bool nitro = std::strcmp(key, kNitroKey) == 0;
@@ -709,6 +812,7 @@ FH2MOD_EXPORT int fh2mod_init(const FH2ModApi* api) {
     g_telemetry_interval = std::clamp(read_setting(L"TelemetryIntervalMs", 30), 20u, 100u);
     g_radio_interval = std::clamp(read_setting(L"RadioIntervalMs", 500), 100u, 5000u);
     g_hardware_enabled = read_setting(L"HardwareAPI", 1) != 0;
+    g_hold_telemetry.store(read_setting(L"HoldTelemetryInMenus", 1) != 0);
     g_session_start = GetTickCount64();
     FILETIME wall_time{};
     GetSystemTimeAsFileTime(&wall_time);
@@ -735,6 +839,14 @@ FH2MOD_EXPORT int fh2mod_init(const FH2ModApi* api) {
         if (!api->add_setting(g_mod, &setting)) {
             logf("Could not add the option to the Mods menu.");
         }
+        FH2Setting hold{};
+        hold.size = sizeof(hold);
+        hold.key = kHoldKey;
+        hold.label = "Hold telemetry in menus";
+        hold.description = "Keep the last readings during menus and loading, marked stale in JSON.";
+        hold.value = g_hold_telemetry.load() ? 1 : 0;
+        hold.on_change = on_hold_changed;
+        api->add_setting(g_mod, &hold);
     }
 
     const bool show_nitro =
