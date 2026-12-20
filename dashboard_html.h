@@ -35,7 +35,7 @@ td:last-child{text-align:right;font-variant-numeric:tabular-nums;color:#8fd3ff}
 )HTML") +
     std::string(R"HTML(
 var d=null,mph=false,spdMax=300,ok=false,lastCar='',lastLim=0,lastIgnition='',testStart=0;
-var testDown=false,turboSeen=false,nitroPrev=-1,pulseStart=0,layout=0,shownLayout=-1;
+var turboSeen=false,nitroPrev=-1,pulseStart=0,layout=0,shownLayout=-1;
 function nitroOn(){return ok&&d&&d.valid&&d.shownitro&&d.nitro>=0;}
 function turboOn(){return ok&&d&&d.valid&&d.showturbo&&turboSeen;}
 function nitroArc(c,W){
@@ -131,13 +131,13 @@ function turboRev(c,cx,cy,r){
  c.fillStyle='#fff';c.font='italic 800 '+(r*0.3)+'px '+FT;c.fillText(bar.toFixed(1),cx,cy+r*0.98);
  c.fillStyle='#8a96a8';c.font='italic 600 '+(r*0.15)+'px '+FT;c.fillText('BAR',cx,cy+r*1.3);
 }
-function revuelto(v,sp){
+function revuelto(v,sp,sweep){
  var cv=document.getElementById('rev'),c=cv.getContext('2d'),W=cv.width,H=cv.height;
  c.clearRect(0,0,W,H);
  var FT='"Segoe UI","Helvetica Neue",Arial,sans-serif';
  var cx=W/2,cy=H*0.55,R=H*0.40,a0=Math.PI*0.75,sw=Math.PI*1.5;
  var lim=v.limiter||8000,max=Math.ceil(lim/1000)*1000,red=(v.redline>0&&v.redline<lim)?v.redline:lim*0.93;
- var val=v.rpm,tl=testLevel();if(tl>=0)val=testDown?val+(max-val)*tl:max*tl;
+ var val=sweepValue(v.engineStarting===true?0:v.rpm,max,sweep);
  var f=Math.max(0,Math.min(1,val/max));
  if(nitroOn())nitroRing(c,cx,cy,R*1.15,R*0.07,a0,sw,d.nitro);
  else{c.lineWidth=R*0.012;c.strokeStyle='#16202c';c.beginPath();c.arc(cx,cy,R*1.15,a0,a0+sw);c.stroke();}
@@ -165,7 +165,7 @@ function revuelto(v,sp){
  c.font='italic 800 '+(R*0.5)+'px '+FT;c.fillText(gearTxt,cx,cy-R*0.1);c.restore();
  c.fillStyle='#fff';c.font='italic 800 '+(R*0.24)+'px '+FT;c.fillText(Math.round(sp),cx,cy+R*0.3);
  c.fillStyle='#8a96a8';c.font='italic 600 '+(R*0.08)+'px '+FT;c.fillText(mph?'MPH':'KM/H',cx,cy+R*0.46);
- c.fillStyle='#cfd8e6';c.font='italic 600 '+(R*0.09)+'px '+FT;c.fillText((rpmQ?Math.round(v.rpm/50)*50:Math.round(v.rpm))+' RPM',cx,cy+R*0.9);
+ c.fillStyle='#cfd8e6';c.font='italic 600 '+(R*0.09)+'px '+FT;c.fillText((rpmQ?Math.round(val/50)*50:Math.round(val))+' RPM',cx,cy+R*0.9);
  var ib=ok&&v.valid?(v.ind|0):0,on=blinkOn(),u=R*0.2;
  c.fillStyle=(ib&1)&&on?'#7fd13b':'#2a3140';c.save();c.translate(W*0.3,H*0.03);c.scale(u/100,u/100);c.fill(new Path2D('M5 50L48 8V32H95V68H48V92Z'));c.restore();
  c.fillStyle=(ib&2)&&on?'#7fd13b':'#2a3140';c.save();c.translate(W*0.7-u,H*0.03);c.scale(u/100,u/100);c.fill(new Path2D('M95 50L52 8V32H5V68H52V92Z'));c.restore();
@@ -209,19 +209,26 @@ function assistCluster(c,cx,cy,r,v){
  c.stroke(new Path2D('M410 176C480 170 560 190 640 235C735 290 745 400 640 455C560 500 480 520 410 514C370 430 370 260 410 176Z'));
  c.stroke(new Path2D('M300 186L35 284M300 264L35 362M300 341L35 439M300 418L35 516M300 496L35 593'));c.restore();
 }
-function testLevel(){
+function sweepProgress(){
  if(!testStart)return -1;
- var e=(Date.now()-testStart)/1000,T=0.9;testDown=e>=T;
- if(e>=2*T){testStart=0;return -1;}
- var p=e<T?e/T:2-e/T;return p*p*(3-2*p);
+ if(testStart<0){testStart=performance.now();return 0;}
+ var progress=(performance.now()-testStart)/900;
+ if(progress>=2){testStart=0;return -1;}
+ return progress;
+}
+function sweepValue(live,max,progress){
+ if(progress<0)return live;
+ var p=progress<1?progress:2-progress;
+ var eased=p*p*(3-2*p);
+ return progress<1?max*eased:live+(max-live)*eased;
 }
 document.getElementById('tog').onclick=function(){var t=document.getElementById('raw'),o=t.style.display==='none';t.style.display=o?'table':'none';document.getElementById('foot').style.display=o?'flex':'none';this.className=o?'open':'';};
 document.getElementById('spd').onclick=function(){mph=!mph;};
 document.getElementById('rpm').onclick=function(){rpmQ=!rpmQ;};
 document.getElementById('rev').onclick=function(){mph=!mph;};
 document.getElementById('gear').onclick=document.getElementById('gearlbl').onclick=function(){gearSpd=!gearSpd;};
-function dial(cv,val,max,step,label,unit,red,fmt){
- var tl=testLevel();if(tl>=0)val=testDown?val+(max-val)*tl:max*tl;
+function dial(cv,val,max,step,label,unit,red,fmt,sweep){
+ val=sweepValue(val,max,sweep);
  var c=cv.getContext('2d'),W=cv.width,cx=W/2,cy=W/2,r=W*0.42;
  c.clearRect(0,0,W,W);
  var sc=(layout===0&&((cv.id==='spd'&&nitroOn())||(cv.id==='rpm'&&turboOn())))?0.88:1,nc=layout===1?'#ff2d3d':'#fff';
@@ -267,15 +274,16 @@ function applyLayout(){
  document.getElementById('rev').style.display=r?'block':'none';
 }
 function draw(){
+ var sweep=sweepProgress();
  applyLayout();
  var v=d&&d.valid?d:{speed:0,rpm:0,redline:6500,limiter:8000,gear:0};
  var k=mph?2.2369363:3.6,sp=v.speed*k;
  var g=v.gear;gearTxt=!ok||!v.valid?'-':(v.gearDisplay|| (g<=0?'R':String(g)));
- if(layout===2){revuelto(v,sp);return;}
- while(sp>spdMax&&testLevel()<0)spdMax+=50;
- dial(document.getElementById('spd'),sp,spdMax,spdMax>400?100:50,'',gearSpd?'GEAR':(mph?'MPH':'KM/H'),0);
+ if(layout===2){revuelto(v,sp,sweep);return;}
+ while(sp>spdMax&&sweep<0)spdMax+=50;
+ dial(document.getElementById('spd'),sp,spdMax,spdMax>400?100:50,'',gearSpd?'GEAR':(mph?'MPH':'KM/H'),0,null,sweep);
  var lim=v.limiter||8000,rm=Math.ceil(lim/1000)*1000;
- dial(document.getElementById('rpm'),v.rpm,rm,1000,'','rpm',(v.redline>0&&v.redline<lim)?v.redline:lim*0.93,function(x){return x/1000;});
+ dial(document.getElementById('rpm'),v.engineStarting===true?0:v.rpm,rm,1000,'','rpm',(v.redline>0&&v.redline<lim)?v.redline:lim*0.93,function(x){return x/1000;},sweep);
  document.querySelector('#spd').title=mph?'mph':'km/h';
  var ge=document.getElementById('gear');
  ge.textContent=gearSpd?(!ok||!v.valid?'-':Math.round(sp)):gearTxt;ge.style.fontSize='';ge.className=gearSpd?'sp':'';
@@ -317,9 +325,10 @@ function poll(){
   if(j.valid&&!j.stale){
    var carChanged=j.car!==lastCar||j.limiter!==lastLim;
    if(carChanged){lastCar=j.car;lastLim=j.limiter;spdMax=300;turboSeen=false;}
-   if(j.ignitionState==='off')testStart=0;
-   else if(carChanged||(lastIgnition==='off'&&j.ignitionState==='on'))testStart=Date.now();
-   if(j.ignitionState==='off'||j.ignitionState==='on')lastIgnition=j.ignitionState;
+   if(j.ignitionState==='off'||j.engineStarting===true)testStart=0;
+   else if(carChanged||(lastIgnition==='off'&&j.ignitionState==='on'))testStart=-1;
+   if(j.engineStarting===true)lastIgnition='off';
+   else if(j.ignitionState==='off'||j.ignitionState==='on')lastIgnition=j.ignitionState;
   }
   if(j.valid&&Math.abs(j.boost)>0.01)turboSeen=true;
   if(j.valid&&j.nitro>=0){

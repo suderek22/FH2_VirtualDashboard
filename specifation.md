@@ -137,3 +137,5 @@ HoldTelemetryInMenus defaults on. If the HUD becomes unavailable, publish a held
 The optional Engine Control v1 snapshot provides private assist state for the matching HUD car. The dashboard reads native telemetry independently. An announced radio title may be enriched from the installed game catalog using the exact station and title, with ambiguous entries ignored. Catalog duration is track metadata rather than a live playhead.
 
 HUD-independent sampling uses a signature-checked controller callback and a fresh game-thread local-car reference. HUD reads take precedence when available. sampleSource identifies the active path. The effective native hazard path and optional Engine Control state both feed hazardLights and legacy ind; there is no separate emergency hazard output.
+
+Configured assist values are read from native game options and exposed as absEnabled, tcsEnabled and stmEnabled. The brakingMode field distinguishes ABS on, ABS off and assisted braking. Menu settings and the legacy runtime getters are independent readings.

@@ -41,6 +41,14 @@ constexpr char kSettingKey[] = "DashEnabled";
 // Inside the HUD speedometer update: rax = car-state object, rdi = HUD
 // element, [rdi+0xE8] = the car it shows. Runs on the game thread.
 constexpr std::uintptr_t kHudHookRva = 0x783E67;
+// The difficulty menu's CGameOptions and GameOptionsScoped share this layout.
+constexpr std::uintptr_t kGameOptionsGlobal = 0x34D54F0;
+constexpr std::uintptr_t kGameOptionsVtable = 0x2D36810;
+constexpr std::uintptr_t kScopedOptionsVtable = 0x2C47C10;
+constexpr std::uintptr_t kOptionsSubobject = 8;
+constexpr std::uintptr_t kBrakingOption = 0x168;
+constexpr std::uintptr_t kStabilityOption = 0x1A8;
+constexpr std::uintptr_t kTractionOption = 0x1C8;
 constexpr std::uintptr_t kControllerUpdateCall = 0x226893;
 constexpr std::uintptr_t kLocalPlayer = 0x21E0C0;
 constexpr std::uintptr_t kGetPlayerCar = 0x2DA060;
@@ -90,6 +98,7 @@ struct Telemetry {
     engine_telemetry::Snapshot engine_control;
     int native_ignition = -1, cockpit_power = -1;
     int abs = 0, tcs = 0, stm = 0;
+    int braking_option = -1, traction_option = -1, stability_option = -1;
     float clutch = 0, handbrake = 0, torque = 0;
     float fuel_level = -1;
     int nitro = -1;
@@ -170,6 +179,24 @@ void read_assists(const void* state, Telemetry& sample) {
         sample.abs = reinterpret_cast<Getter>(vt[kVtAbs / 8])(state) ? 1 : 0;
         sample.tcs = reinterpret_cast<Getter>(vt[kVtTcs / 8])(state) ? 1 : 0;
         sample.stm = reinterpret_cast<Getter>(vt[kVtStm / 8])(state) ? 1 : 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+}
+
+void read_difficulty_options(Telemetry& sample) {
+    __try {
+        const auto* owner = *reinterpret_cast<const std::uint8_t* const*>(g_exe + kGameOptionsGlobal);
+        if (!owner) return;
+        const auto* options = owner + kOptionsSubobject;
+        const auto* vtable = *reinterpret_cast<const std::uint8_t* const*>(options);
+        if (vtable != g_exe + kGameOptionsVtable && vtable != g_exe + kScopedOptionsVtable) return;
+
+        const auto braking = options[kBrakingOption];
+        const auto traction = options[kTractionOption];
+        const auto stability = *reinterpret_cast<const int*>(options + kStabilityOption);
+        if (braking <= 2) sample.braking_option = braking;
+        if (traction <= 1) sample.traction_option = traction;
+        if (stability == 0 || stability == 1) sample.stability_option = stability;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
     }
 }
@@ -339,7 +366,7 @@ void publish(const Telemetry& t, std::uint64_t now, bool held = false) {
     }
     // The drivetrain RPM may persist after presentation switches off. Publish
     // running only as an RPM-based observation independent of the ignition flag.
-    const bool engine_off = engine_phase == 0 || (ignition == 0 && engine_phase != 2);
+    const bool engine_off = engine_phase == 0 || ignition == 0;
     const float rpm = engine_off ? 0.0f : clean(t.rpm) * 9.5492966f;
     if (t.valid && (engine_off || engine_phase == 2)) {
         json.boolean("engineRunning", false);
@@ -378,6 +405,18 @@ void publish(const Telemetry& t, std::uint64_t now, bool held = false) {
         json.number("abs", t.abs);
         json.number("tcs", t.tcs);
         json.number("stm", t.stm);
+        if (t.braking_option < 0) {
+            json.null("brakingMode");
+            json.null("absEnabled");
+        } else {
+            constexpr const char* braking_modes[]{"abs_on", "abs_off", "assisted"};
+            json.text("brakingMode", braking_modes[t.braking_option]);
+            json.boolean("absEnabled", t.braking_option != 1);
+        }
+        if (t.traction_option < 0) json.null("tcsEnabled");
+        else json.boolean("tcsEnabled", t.traction_option == 0);
+        if (t.stability_option < 0) json.null("stmEnabled");
+        else json.boolean("stmEnabled", t.stability_option == 0);
         json.number("nitro", t.nitro);
         json.number("boost", clean(t.boost));
     }
@@ -531,6 +570,7 @@ void collect_vehicle(const void* car, const void* state, std::uint64_t now, bool
     if (g_cockpit_observed && now - g_cockpit_observed <= kExpiryMs)
         t.cockpit_power = g_cockpit_power;
     read_assists(state, t);
+    read_difficulty_options(t);
     t.fuel_level = read_fuel_level(state);
     observe_signals(now);
     t.ind = latched_signals(now);
