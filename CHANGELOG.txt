@@ -1,5 +1,16 @@
 VirtualDashboard - Changelog
 
+v1.5.0 (development)
+--------------------
+
+- Vehicle telemetry continues with the in-game HUD hidden. The default menu and loading hold keeps the last readings and marks them stale.
+- Added /api/hardware, /api/radio and /api/info, plus sequence numbers, monotonic timestamps and session IDs.
+- Added native radio station and song metadata, ignition state, fuel level and configurable sample intervals.
+- Reverse is -1, Neutral is 0, and gearRaw preserves the original game value. Manual and emergency hazards use the same indicator.
+- The ignition-start sweep begins at zero, and RPM stays at zero with the engine off.
+- Optional Engine Control telemetry includes wipers, cruise, parking sensors, transmission mode, cranking and other assist states.
+- ABS, traction control and STM fields now read the active game difficulty settings. Hardware can use false to light an off-warning icon.
+
 v1.1.0 (changes since v1.0.1)
 -----------------------------
 New

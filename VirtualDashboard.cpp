@@ -41,11 +41,13 @@ constexpr char kSettingKey[] = "DashEnabled";
 // Inside the HUD speedometer update: rax = car-state object, rdi = HUD
 // element, [rdi+0xE8] = the car it shows. Runs on the game thread.
 constexpr std::uintptr_t kHudHookRva = 0x783E67;
-// The difficulty menu's CGameOptions and GameOptionsScoped share this layout.
-constexpr std::uintptr_t kGameOptionsGlobal = 0x34D54F0;
+// The game options service owns the active synced settings. Menu scopes
+// copy these settings into separate objects while applying changes.
+constexpr std::uintptr_t kGameOptionsService = 0x34D6348;
+constexpr std::uintptr_t kActiveGameOptions = 0xB0;
+constexpr std::uintptr_t kSyncedOptionsVtable = 0x2F45848;
 constexpr std::uintptr_t kGameOptionsVtable = 0x2D36810;
 constexpr std::uintptr_t kScopedOptionsVtable = 0x2C47C10;
-constexpr std::uintptr_t kOptionsSubobject = 8;
 constexpr std::uintptr_t kBrakingOption = 0x168;
 constexpr std::uintptr_t kStabilityOption = 0x1A8;
 constexpr std::uintptr_t kTractionOption = 0x1C8;
@@ -185,11 +187,13 @@ void read_assists(const void* state, Telemetry& sample) {
 
 void read_difficulty_options(Telemetry& sample) {
     __try {
-        const auto* owner = *reinterpret_cast<const std::uint8_t* const*>(g_exe + kGameOptionsGlobal);
-        if (!owner) return;
-        const auto* options = owner + kOptionsSubobject;
+        const auto* service = *reinterpret_cast<const std::uint8_t* const*>(g_exe + kGameOptionsService);
+        if (!service) return;
+        const auto* options = *reinterpret_cast<const std::uint8_t* const*>(service + kActiveGameOptions);
+        if (!options) return;
         const auto* vtable = *reinterpret_cast<const std::uint8_t* const*>(options);
-        if (vtable != g_exe + kGameOptionsVtable && vtable != g_exe + kScopedOptionsVtable) return;
+        if (vtable != g_exe + kSyncedOptionsVtable &&
+            vtable != g_exe + kGameOptionsVtable && vtable != g_exe + kScopedOptionsVtable) return;
 
         const auto braking = options[kBrakingOption];
         const auto traction = options[kTractionOption];

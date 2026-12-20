@@ -21,6 +21,16 @@ Forza Horizon 2 has no turn signals of its own. The ones in this game come from 
 - Extra Options needs a hold of 0.5 s on D-pad left/right to start a signal (up for hazards); a tap keeps the vanilla radio action.
 ## v1.2.0
 
+## v1.5.0 (development)
+
+- Vehicle telemetry continues with the in-game HUD hidden. The default menu and loading hold keeps the last readings and marks them stale.
+- Added /api/hardware, /api/radio and /api/info, plus sequence numbers, monotonic timestamps and session IDs.
+- Added native radio station and song metadata, ignition state, fuel level and configurable sample intervals.
+- Reverse is -1, Neutral is 0, and gearRaw preserves the original game value. Manual and emergency hazards use the same indicator.
+- The ignition-start sweep begins at zero, and RPM stays at zero with the engine off.
+- Optional Engine Control telemetry includes wipers, cruise, parking sensors, transmission mode, cranking and other assist states.
+- ABS, traction control and STM fields now read the active game difficulty settings. Hardware can use false to light an off-warning icon.
+
 - Nitro gauge: pink, four even sections, left of the speedometer. It reads the tank from FnFNitro 1.4.0 (optional; the gauge stays hidden if FnFNitro is not installed).
 - Empty tank: the gauge shows a red outline. It pulses for 2 seconds when the tank runs out (or until it refills), then stays solid while the tank is empty.
 - Turbo gauge: small gauge (-1 to 3 bar) at the top right of the RPM gauge. It appears once a non-zero boost is read and stays until the next car change, game start or page refresh, so cars without a turbo never show it.
