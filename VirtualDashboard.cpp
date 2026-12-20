@@ -822,6 +822,68 @@ void reply(SOCKET s, const char* status, const char* type,
     send_all(s, body.data(), static_cast<int>(body.size()));
 }
 
+struct HardwareKey {
+    const char* name;
+    int virtual_key;
+    bool down{};
+    std::uint64_t presses{};
+};
+
+std::mutex g_keyboard_mutex;
+bool g_keyboard_focused = false;
+std::uint64_t g_keyboard_sequence = 0;
+std::uint64_t g_keyboard_time = 0;
+HardwareKey g_hardware_keys[]{
+    {"x", 'X'}, {"c", 'C'}, {",", VK_OEM_COMMA}, {".", VK_OEM_PERIOD},
+    {"/", VK_OEM_2}, {";", VK_OEM_1}, {"'", VK_OEM_7}, {"\\", VK_OEM_5},
+};
+
+void poll_hardware_keyboard() {
+    const auto process = GetCurrentProcessId();
+    for (;;) {
+        DWORD foreground_process = 0;
+        GetWindowThreadProcessId(GetForegroundWindow(), &foreground_process);
+        const bool focused = g_enabled.load() && foreground_process == process;
+        {
+            std::lock_guard lock(g_keyboard_mutex);
+            bool changed = focused != g_keyboard_focused;
+            for (auto& key : g_hardware_keys) {
+                const bool down = focused && (GetAsyncKeyState(key.virtual_key) & 0x8000);
+                if (down && !key.down && g_keyboard_focused) ++key.presses;
+                changed |= down != key.down;
+                key.down = down;
+            }
+            if (changed) {
+                ++g_keyboard_sequence;
+                g_keyboard_time = GetTickCount64() - g_session_start;
+            }
+            g_keyboard_focused = focused;
+        }
+        Sleep(5);
+    }
+}
+
+void append_hardware_keyboard(std::string& body) {
+    JsonObject keyboard, keys;
+    {
+        std::lock_guard lock(g_keyboard_mutex);
+        keyboard.boolean("focused", g_keyboard_focused);
+        keyboard.number("sequence", g_keyboard_sequence);
+        keyboard.number("timestampMs", g_keyboard_time);
+        for (const auto& key : g_hardware_keys) {
+            JsonObject state;
+            state.boolean("down", key.down);
+            state.number("presses", key.presses);
+            keys.object(key.name, state);
+        }
+    }
+    keyboard.object("keys", keys);
+    body.pop_back(); // Append to the cached vehicle JSON object.
+    body += ",\"keyboard\":";
+    body += keyboard.finish();
+    body += '}';
+}
+
 void handle_client(SOCKET s) {
     DWORD timeout = 3000;
     setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<char*>(&timeout),
@@ -859,12 +921,14 @@ void handle_client(SOCKET s) {
                 else if (path == "/api/hardware") body = g_hardware_json;
                 else body = g_json;
             }
+            if (path == "/api/hardware") append_hardware_keyboard(body);
             reply(s, "200 OK", "application/json", body);
         } else if (path == "/api/info") {
             JsonObject info;
             info.number("schemaVersion", 1);
             info.text("version", kVersion);
             info.boolean("hardwareAPI", g_hardware_enabled);
+            info.boolean("hardwareKeyboard", g_hardware_enabled);
             info.number("telemetryIntervalMs", g_telemetry_interval);
             info.number("radioIntervalMs", g_radio_interval);
             info.number("vehicleExpiryMs", kExpiryMs);
@@ -1086,6 +1150,7 @@ FH2MOD_EXPORT int fh2mod_init(const FH2ModApi* api) {
 
     std::thread(install_hook).detach();
     std::thread(watchdog).detach();
+    if (g_hardware_enabled) std::thread(poll_hardware_keyboard).detach();
     std::thread(server).detach();
     logf("%s registered", kVersion);
     return 0;
