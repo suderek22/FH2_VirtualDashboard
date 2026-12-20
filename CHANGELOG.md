@@ -1,5 +1,18 @@
 # VirtualDashboard changelog
 
+## v1.5.0 (development)
+
+- Vehicle telemetry continues with the in-game HUD hidden. The default menu and loading hold keeps the last readings and marks them stale.
+- Added /api/hardware, /api/radio and /api/info, plus sequence numbers, monotonic timestamps and session IDs.
+- Added native radio station and song metadata, ignition state, fuel level and configurable sample intervals.
+- Reverse is -1, Neutral is 0, and gearRaw preserves the original game value. Manual and emergency hazards use the same indicator.
+- The ignition-start sweep begins at zero, and RPM stays at zero with the engine off.
+- Optional Engine Control telemetry includes wipers, cruise, parking sensors, transmission mode, cranking and other assist states.
+- ABS, traction control and STM fields now read the local player profile used by the Difficulty menu. Hardware can use false to light an off-warning icon.
+- Added foreground keyboard state and press counters to /api/hardware for eight hardware control keys.
+- Added the native music playhead and playback state to /api/radio.
+- Added a radio progress bar with elapsed and total time to the dashboard.
+
 ## v1.3.6 (changes since v1.2.0)
 
 - New: **layout selector** in the Mods menu (needs FH2 Mod Platform 2.8.0 or newer): Default (unchanged), Alternative (red needles, nitro and boost as straight strips under the dials) and Revuelto (one central rev counter with a white filling line that turns red past the red zone, a thin red tick at the end of the line, tick marks, italic digits, a blue four-quarter nitro ring around the counter, a boost gauge on the left, gear, speed, indicators, headlights and clock). Setting: `Layout=0/1/2` in the ini; the JSON feed has a `layout` field.

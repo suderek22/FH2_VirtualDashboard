@@ -13,6 +13,13 @@ canvas{width:min(46vw,380px);height:min(46vw,380px)}
 #gear,#gearlbl{cursor:pointer}#gear{font-size:min(22vw,110px);font-weight:700;line-height:1}
 #gearlbl{opacity:.6;letter-spacing:.2em;font-size:12px}#gear.sp{font-size:min(18vw,90px)}
 #rev{display:none;width:min(98vw,150vh,1000px);height:auto}
+#radio{text-align:center;color:#8fd3ff;font-size:14px;margin:0 0 8px}
+#radioProgress{max-width:320px;margin:0 auto 8px;color:#aab8ca;font-size:12px;font-variant-numeric:tabular-nums}
+#radioProgress:not([hidden]){display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:8px}
+#radioBar{width:100%;height:4px;appearance:none;border:0;border-radius:4px;overflow:hidden;background:#283344;color:#8fd3ff}
+#radioBar::-webkit-progress-bar{background:#283344}
+#radioBar::-webkit-progress-value{background:#8fd3ff}
+#radioBar::-moz-progress-bar{background:#8fd3ff}
 #car{text-align:center;font-size:min(7vw,34px);font-weight:600;margin:6px 0 14px}
 table{width:100%;border-collapse:collapse;font-size:15px}
 td{padding:6px 8px;border-top:1px solid #1d2433}
@@ -24,16 +31,18 @@ td:last-child{text-align:right;font-variant-numeric:tabular-nums;color:#8fd3ff}
 <div id="gearbox"><div id="ind"><svg id="indL" viewBox="0 0 100 100" width="34" height="34"><path d="M5 50L48 8V32H95V68H48V92Z" fill="currentColor"/></svg><svg id="indR" viewBox="0 0 100 100" width="34" height="34"><path d="M95 50L52 8V32H5V68H52V92Z" fill="currentColor"/></svg></div><div id="gear">-</div><div id="gearlbl">GEAR</div><div id="lt"><svg id="lights" viewBox="0 0 768 768" width="40" height="40"><g fill="none" stroke="currentColor" stroke-width="38" stroke-linecap="round" stroke-linejoin="round"><path d="M410 176C480 170 560 190 640 235C735 290 745 400 640 455C560 500 480 520 410 514C370 430 370 260 410 176Z"/><path d="M300 186L35 284M300 264L35 362M300 341L35 439M300 418L35 516M300 496L35 593"/></g></svg></div></div>
 <canvas id="rpm" width="600" height="600"></canvas><canvas id="rev" width="1200" height="560"></canvas></div>
 <div id="car">Waiting for the game...</div>
+<div id="radio" hidden></div>
+<div id="radioProgress" hidden><span id="radioElapsed"></span><progress id="radioBar" aria-label="Song progress"></progress><span id="radioDuration"></span></div>
 
 <div id="rawbtn"><button id="tog" aria-label="Show raw values"><svg viewBox="0 0 24 24" width="26" height="26"><path d="M5 9l7 7 7-7" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div>
 <table id="raw" style="display:none"></table>
-<div id="foot" style="display:none"><span>Created by suderek</span><span>v1.4.0</span><a href="https://fh2mods.com/" target="_blank" rel="noopener">Visit FH2mods</a></div>
+<div id="foot" style="display:none"><span>Created by suderek</span><span>v)HTML" VIRTUAL_DASHBOARD_VERSION R"HTML(</span><a href="https://fh2mods.com/" target="_blank" rel="noopener">Visit FH2mods</a></div>
 <div id="status"></div></div>
 <script>
 )HTML") +
     std::string(R"HTML(
-var d=null,mph=false,spdMax=300,ok=false,lastCar='',lastLim=0,testStart=0;
-var testDown=false,turboSeen=false,nitroPrev=-1,pulseStart=0,layout=0,shownLayout=-1;
+var d=null,mph=false,spdMax=300,ok=false,lastCar='',lastLim=0,lastIgnition='',testStart=0;
+var turboSeen=false,nitroPrev=-1,pulseStart=0,layout=0,shownLayout=-1;
 function nitroOn(){return ok&&d&&d.valid&&d.shownitro&&d.nitro>=0;}
 function turboOn(){return ok&&d&&d.valid&&d.showturbo&&turboSeen;}
 function nitroArc(c,W){
@@ -129,13 +138,13 @@ function turboRev(c,cx,cy,r){
  c.fillStyle='#fff';c.font='italic 800 '+(r*0.3)+'px '+FT;c.fillText(bar.toFixed(1),cx,cy+r*0.98);
  c.fillStyle='#8a96a8';c.font='italic 600 '+(r*0.15)+'px '+FT;c.fillText('BAR',cx,cy+r*1.3);
 }
-function revuelto(v,sp){
+function revuelto(v,sp,sweep){
  var cv=document.getElementById('rev'),c=cv.getContext('2d'),W=cv.width,H=cv.height;
  c.clearRect(0,0,W,H);
  var FT='"Segoe UI","Helvetica Neue",Arial,sans-serif';
  var cx=W/2,cy=H*0.55,R=H*0.40,a0=Math.PI*0.75,sw=Math.PI*1.5;
  var lim=v.limiter||8000,max=Math.ceil(lim/1000)*1000,red=(v.redline>0&&v.redline<lim)?v.redline:lim*0.93;
- var val=v.rpm,tl=testLevel();if(tl>=0)val=testDown?val+(max-val)*tl:max*tl;
+ var val=sweepValue(v.engineStarting===true?0:v.rpm,max,sweep);
  var f=Math.max(0,Math.min(1,val/max));
  if(nitroOn())nitroRing(c,cx,cy,R*1.15,R*0.07,a0,sw,d.nitro);
  else{c.lineWidth=R*0.012;c.strokeStyle='#16202c';c.beginPath();c.arc(cx,cy,R*1.15,a0,a0+sw);c.stroke();}
@@ -163,7 +172,7 @@ function revuelto(v,sp){
  c.font='italic 800 '+(R*0.5)+'px '+FT;c.fillText(gearTxt,cx,cy-R*0.1);c.restore();
  c.fillStyle='#fff';c.font='italic 800 '+(R*0.24)+'px '+FT;c.fillText(Math.round(sp),cx,cy+R*0.3);
  c.fillStyle='#8a96a8';c.font='italic 600 '+(R*0.08)+'px '+FT;c.fillText(mph?'MPH':'KM/H',cx,cy+R*0.46);
- c.fillStyle='#cfd8e6';c.font='italic 600 '+(R*0.09)+'px '+FT;c.fillText((rpmQ?Math.round(v.rpm/50)*50:Math.round(v.rpm))+' RPM',cx,cy+R*0.9);
+ c.fillStyle='#cfd8e6';c.font='italic 600 '+(R*0.09)+'px '+FT;c.fillText((rpmQ?Math.round(val/50)*50:Math.round(val))+' RPM',cx,cy+R*0.9);
  var ib=ok&&v.valid?(v.ind|0):0,on=blinkOn(),u=R*0.2;
  c.fillStyle=(ib&1)&&on?'#7fd13b':'#2a3140';c.save();c.translate(W*0.3,H*0.03);c.scale(u/100,u/100);c.fill(new Path2D('M5 50L48 8V32H95V68H48V92Z'));c.restore();
  c.fillStyle=(ib&2)&&on?'#7fd13b':'#2a3140';c.save();c.translate(W*0.7-u,H*0.03);c.scale(u/100,u/100);c.fill(new Path2D('M95 50L52 8V32H5V68H52V92Z'));c.restore();
@@ -207,19 +216,26 @@ function assistCluster(c,cx,cy,r,v){
  c.stroke(new Path2D('M410 176C480 170 560 190 640 235C735 290 745 400 640 455C560 500 480 520 410 514C370 430 370 260 410 176Z'));
  c.stroke(new Path2D('M300 186L35 284M300 264L35 362M300 341L35 439M300 418L35 516M300 496L35 593'));c.restore();
 }
-function testLevel(){
+function sweepProgress(){
  if(!testStart)return -1;
- var e=(Date.now()-testStart)/1000,T=0.9;testDown=e>=T;
- if(e>=2*T){testStart=0;return -1;}
- var p=e<T?e/T:2-e/T;return p*p*(3-2*p);
+ if(testStart<0){testStart=performance.now();return 0;}
+ var progress=(performance.now()-testStart)/900;
+ if(progress>=2){testStart=0;return -1;}
+ return progress;
+}
+function sweepValue(live,max,progress){
+ if(progress<0)return live;
+ var p=progress<1?progress:2-progress;
+ var eased=p*p*(3-2*p);
+ return progress<1?max*eased:live+(max-live)*eased;
 }
 document.getElementById('tog').onclick=function(){var t=document.getElementById('raw'),o=t.style.display==='none';t.style.display=o?'table':'none';document.getElementById('foot').style.display=o?'flex':'none';this.className=o?'open':'';};
 document.getElementById('spd').onclick=function(){mph=!mph;};
 document.getElementById('rpm').onclick=function(){rpmQ=!rpmQ;};
 document.getElementById('rev').onclick=function(){mph=!mph;};
 document.getElementById('gear').onclick=document.getElementById('gearlbl').onclick=function(){gearSpd=!gearSpd;};
-function dial(cv,val,max,step,label,unit,red,fmt){
- var tl=testLevel();if(tl>=0)val=testDown?val+(max-val)*tl:max*tl;
+function dial(cv,val,max,step,label,unit,red,fmt,sweep){
+ val=sweepValue(val,max,sweep);
  var c=cv.getContext('2d'),W=cv.width,cx=W/2,cy=W/2,r=W*0.42;
  c.clearRect(0,0,W,W);
  var sc=(layout===0&&((cv.id==='spd'&&nitroOn())||(cv.id==='rpm'&&turboOn())))?0.88:1,nc=layout===1?'#ff2d3d':'#fff';
@@ -265,15 +281,16 @@ function applyLayout(){
  document.getElementById('rev').style.display=r?'block':'none';
 }
 function draw(){
+ var sweep=sweepProgress();
  applyLayout();
  var v=d&&d.valid?d:{speed:0,rpm:0,redline:6500,limiter:8000,gear:0};
  var k=mph?2.2369363:3.6,sp=v.speed*k;
- var g=v.gear;gearTxt=!ok||!v.valid?'-':(g<=0?'R':String(g));
- if(layout===2){revuelto(v,sp);return;}
- while(sp>spdMax&&testLevel()<0)spdMax+=50;
- dial(document.getElementById('spd'),sp,spdMax,spdMax>400?100:50,'',gearSpd?'GEAR':(mph?'MPH':'KM/H'),0);
+ var g=v.gear;gearTxt=!ok||!v.valid?'-':(v.gearDisplay|| (g<=0?'R':String(g)));
+ if(layout===2){revuelto(v,sp,sweep);return;}
+ while(sp>spdMax&&sweep<0)spdMax+=50;
+ dial(document.getElementById('spd'),sp,spdMax,spdMax>400?100:50,'',gearSpd?'GEAR':(mph?'MPH':'KM/H'),0,null,sweep);
  var lim=v.limiter||8000,rm=Math.ceil(lim/1000)*1000;
- dial(document.getElementById('rpm'),v.rpm,rm,1000,'','rpm',(v.redline>0&&v.redline<lim)?v.redline:lim*0.93,function(x){return x/1000;});
+ dial(document.getElementById('rpm'),v.engineStarting===true?0:v.rpm,rm,1000,'','rpm',(v.redline>0&&v.redline<lim)?v.redline:lim*0.93,function(x){return x/1000;},sweep);
  document.querySelector('#spd').title=mph?'mph':'km/h';
  var ge=document.getElementById('gear');
  ge.textContent=gearSpd?(!ok||!v.valid?'-':Math.round(sp)):gearTxt;ge.style.fontSize='';ge.className=gearSpd?'sp':'';
@@ -312,7 +329,14 @@ function rows(v){
 function poll(){
  fetch('/api',{cache:'no-store'}).then(function(r){return r.json();}).then(function(j){
   d=j;ok=true;if(j.layout!==undefined)layout=j.layout|0;
-  if(j.valid&&(j.car!==lastCar||j.limiter!==lastLim)){lastCar=j.car;lastLim=j.limiter;spdMax=300;testStart=Date.now();turboSeen=false;}
+  if(j.valid&&!j.stale){
+   var carChanged=j.car!==lastCar||j.limiter!==lastLim;
+   if(carChanged){lastCar=j.car;lastLim=j.limiter;spdMax=300;turboSeen=false;}
+   if(j.ignitionState==='off'||j.engineStarting===true)testStart=0;
+   else if(carChanged||(lastIgnition==='off'&&j.ignitionState==='on'))testStart=-1;
+   if(j.engineStarting===true)lastIgnition='off';
+   else if(j.ignitionState==='off'||j.ignitionState==='on')lastIgnition=j.ignitionState;
+  }
   if(j.valid&&Math.abs(j.boost)>0.01)turboSeen=true;
   if(j.valid&&j.nitro>=0){
    if(j.nitro<=0&&nitroPrev>0)pulseStart=Date.now();
@@ -320,7 +344,7 @@ function poll(){
    nitroPrev=j.nitro;
   }else nitroPrev=-1;
   document.getElementById('car').textContent=j.valid?pretty(j.car):'Waiting for a car in the game...';
-  document.getElementById('status').textContent='Connected';
+  document.getElementById('status').textContent=j.stale?'Holding last readings':'Connected';
   document.getElementById('lt').className=(j.valid&&j.lights)?'on':'';var ib=j.valid?(j.ind|0):0;document.getElementById('indL').setAttribute('class',((ib&1)&&(Date.now()%600<300))?'on':'');document.getElementById('indR').setAttribute('class',((ib&2)&&(Date.now()%600<300))?'on':'');rows(j);draw();setTimeout(poll,60);
  }).catch(function(){
   ok=false;d=null;document.getElementById('status').textContent='Connection lost, retrying...';
@@ -329,6 +353,40 @@ function poll(){
   draw();setTimeout(poll,1000);
  });
 }
-draw();poll();setInterval(draw,33);
+function formatRadioTime(seconds){
+ var whole=Math.floor(seconds),minutes=Math.floor(whole/60),remainder=whole%60;
+ return (minutes<10?'0':'')+minutes+':'+(remainder<10?'0':'')+remainder;
+}
+function updateRadioProgress(radio){
+ var progress=document.getElementById('radioProgress');
+ if(!radio||!radio.enabled||!Number.isFinite(radio.elapsedSeconds)||
+    radio.elapsedSeconds<0||!Number.isFinite(radio.durationSeconds)||radio.durationSeconds<=0){
+  progress.hidden=true;
+  return;
+ }
+ var duration=radio.durationSeconds,elapsed=Math.min(radio.elapsedSeconds,duration);
+ var bar=document.getElementById('radioBar');
+ bar.max=duration;
+ bar.value=elapsed;
+ var elapsedText=formatRadioTime(elapsed),durationText=formatRadioTime(duration);
+ document.getElementById('radioElapsed').textContent=elapsedText;
+ document.getElementById('radioDuration').textContent=durationText;
+ bar.setAttribute('aria-valuetext',elapsedText+' of '+durationText);
+ progress.hidden=false;
+}
+function pollRadio(){
+ var display=document.getElementById('radio');
+ fetch('/api/radio',{cache:'no-store'}).then(function(response){
+  if(!response.ok)throw new Error('Radio unavailable');
+  return response.json();
+ }).then(function(sample){
+  var radio=sample.valid?sample.radio:null;
+  var track=radio&&[radio.artist,radio.title].filter(Boolean).join(' - ');
+  display.textContent=radio?(radio.enabled?[radio.station,track].filter(Boolean).join(' | '):'Radio off'):'';
+  display.hidden=!display.textContent;
+  updateRadioProgress(radio);
+ }).catch(function(){display.hidden=true;updateRadioProgress(null);}).then(function(){setTimeout(pollRadio,500);});
+}
+draw();poll();pollRadio();setInterval(draw,33);
 </script></body></html>
 )HTML");
