@@ -1,6 +1,12 @@
-﻿# FH2 VirtualDashboard 1.5.0 specification
+# FH2 VirtualDashboard 1.5.0 specification
 
 VirtualDashboard serves a browser dashboard and read-only JSON telemetry for Forza Horizon 2 on Azimuth. Version 1.5.0 prioritizes radio metadata, ignition state and a reliable feed for external instrument clusters, ESP32 controllers and multimedia displays. The receiving device owns gauge calibration, actuator limits, communication timeouts and vehicle-specific protocols such as Alfa Romeo CAN.
+
+## Telemetry source policy
+
+Read the game's per-car state and effective game outputs first, including native fields changed by mods. VirtualDashboard has no required gameplay companion mod. Use optional integration only for behavior that is private to another mod and has no observable game output with the required semantics.
+
+The 1.5.0 prototype reads the per-car presentation flag and observes the effective cockpit material power after the game stores it. The latter is preferred when fresh and can reflect Engine Control's dashboard overrides without a compatibility patch. It remains off during Engine Control cranking and is not a dedicated starter signal. Engine Control's private cranking phase remains unavailable. For the radio, [RadioWheel 9b33e3e](https://github.com/suderek22/FH2-RadioWheel/tree/9b33e3e) identifies the native station selection and HUD artist/title events. The dashboard observes these directly and exposes only the metadata delivered by the game. The stock cockpit fuel getter also exposes a gauge fraction, which is independent of unverified capacity and consumption.
 
 ## Source review and feasibility
 
@@ -8,12 +14,12 @@ This specification is based on VirtualDashboard revision `8c12050` and [FH2-ANNA
 
 | Area | Evidence and implementation gate |
 | --- | --- |
-| Ignition | Engine Control's `src/native_ignition.hpp` and `src/game_interface.hpp` expose internal ignition and engine-running queries. Ignition has on, off and unavailable states. Validate a compatible provider before publishing mod-backed readings. A standalone native ignition source and a reliable live cranking signal are unconfirmed. Starter audio or a timing window alone cannot establish cranking. |
-| Radio | Engine Control's `src/native_radio.cpp` reads a station identifier internally for stop/restore and recognizes `StationOff`. This is a candidate for a read-only station observer. A station display name requires a verified localized lookup. The source reviewed does not establish a current-track, playback or mixer metadata source. |
+| Ignition | Engine Control's `src/native_ignition.hpp` and `src/game_interface.hpp` expose internal ignition and engine-running queries. Ignition has on, off and unavailable states. The observed per-car presentation flag and effective cockpit output are usable native sources. Validate a compatible provider only for a private state such as live cranking that cannot be observed in the game. Starter audio or a timing window alone cannot establish cranking. |
+| Radio | Engine Control's `src/native_radio.cpp` reads a station identifier internally for stop/restore and recognizes `StationOff`. This is a candidate for a read-only station observer. A station display name requires a verified localized lookup. RadioWheel identifies a native HUD source for track title and artist. Playback and mixer data remain unconfirmed. |
 | Lighting | Dashboard `read_sample` reads a headlight flag and three signal flags. The HUD path publishes latched signals while the watchdog uses raw flags. Establish which flags describe enabled signals and which describe lamp output across a blink cycle. Validate each other lamp independently, including Engine Control adaptive braking and emergency hazards. |
 | Transmission | The dashboard publishes a raw integer and the browser renders values at or below zero as R. Engine Control supports optional Neutral and exposes transmission-related state internally. Capture actual gear values and mod Neutral transitions before defining decoded gear or selector positions. |
 | Assists and cruise | Dashboard ABS/TCS/STM values come from HUD-path getters. Verify their enabled semantics against settings before adding aliases. Intervention remains unconfirmed. Engine Control already tracks cruise activity, target and speed units internally. Adaptive cruise, temporary driver override and stored target need explicit status semantics. |
-| Auxiliary and identity | The dashboard samples boost and the browser applies a conversion for its gauge. No verified fuel, temperature, oil pressure or turbo-fitment source was established. Vehicle name is available. Additional metadata and a lifecycle signal that distinguishes two loads of the same model require validation. |
+| Auxiliary and identity | The dashboard samples boost and the browser applies a conversion for its gauge. A native cockpit gauge fraction is available. Fuel volumes, temperature, oil pressure and turbo fitment remain unverified. Vehicle name is available. Additional metadata and a lifecycle signal that distinguishes two loads of the same model require validation. |
 | API and freshness | Exact routing, dynamic JSON, publish-time sample IDs and configurable sampling can be implemented in the dashboard. Current HTTP routing prefix-matches /api, serialization uses a 2048-byte buffer, and the 50-ms watchdog can republish a readable cached car after 100 ms without a HUD sample. The name comparison alone cannot establish live vehicle ownership. |
 
 ## API contract

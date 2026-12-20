@@ -13,6 +13,7 @@ canvas{width:min(46vw,380px);height:min(46vw,380px)}
 #gear,#gearlbl{cursor:pointer}#gear{font-size:min(22vw,110px);font-weight:700;line-height:1}
 #gearlbl{opacity:.6;letter-spacing:.2em;font-size:12px}#gear.sp{font-size:min(18vw,90px)}
 #rev{display:none;width:min(98vw,150vh,1000px);height:auto}
+#radio{text-align:center;color:#8fd3ff;font-size:14px;margin:0 0 8px}
 #car{text-align:center;font-size:min(7vw,34px);font-weight:600;margin:6px 0 14px}
 table{width:100%;border-collapse:collapse;font-size:15px}
 td{padding:6px 8px;border-top:1px solid #1d2433}
@@ -24,10 +25,11 @@ td:last-child{text-align:right;font-variant-numeric:tabular-nums;color:#8fd3ff}
 <div id="gearbox"><div id="ind"><svg id="indL" viewBox="0 0 100 100" width="34" height="34"><path d="M5 50L48 8V32H95V68H48V92Z" fill="currentColor"/></svg><svg id="indR" viewBox="0 0 100 100" width="34" height="34"><path d="M95 50L52 8V32H5V68H52V92Z" fill="currentColor"/></svg></div><div id="gear">-</div><div id="gearlbl">GEAR</div><div id="lt"><svg id="lights" viewBox="0 0 768 768" width="40" height="40"><g fill="none" stroke="currentColor" stroke-width="38" stroke-linecap="round" stroke-linejoin="round"><path d="M410 176C480 170 560 190 640 235C735 290 745 400 640 455C560 500 480 520 410 514C370 430 370 260 410 176Z"/><path d="M300 186L35 284M300 264L35 362M300 341L35 439M300 418L35 516M300 496L35 593"/></g></svg></div></div>
 <canvas id="rpm" width="600" height="600"></canvas><canvas id="rev" width="1200" height="560"></canvas></div>
 <div id="car">Waiting for the game...</div>
+<div id="radio" hidden></div>
 
 <div id="rawbtn"><button id="tog" aria-label="Show raw values"><svg viewBox="0 0 24 24" width="26" height="26"><path d="M5 9l7 7 7-7" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div>
 <table id="raw" style="display:none"></table>
-<div id="foot" style="display:none"><span>Created by suderek</span><span>v1.4.0</span><a href="https://fh2mods.com/" target="_blank" rel="noopener">Visit FH2mods</a></div>
+<div id="foot" style="display:none"><span>Created by suderek</span><span>v)HTML" VIRTUAL_DASHBOARD_VERSION R"HTML(</span><a href="https://fh2mods.com/" target="_blank" rel="noopener">Visit FH2mods</a></div>
 <div id="status"></div></div>
 <script>
 )HTML") +
@@ -329,6 +331,18 @@ function poll(){
   draw();setTimeout(poll,1000);
  });
 }
-draw();poll();setInterval(draw,33);
+function pollRadio(){
+ var display=document.getElementById('radio');
+ fetch('/api/radio',{cache:'no-store'}).then(function(response){
+  if(!response.ok)throw new Error('Radio unavailable');
+  return response.json();
+ }).then(function(sample){
+  var radio=sample.valid?sample.radio:null;
+  var track=radio&&[radio.artist,radio.title].filter(Boolean).join(' - ');
+  display.textContent=radio?(radio.enabled?[radio.station,track].filter(Boolean).join(' | '):'Radio off'):'';
+  display.hidden=!display.textContent;
+ }).catch(function(){display.hidden=true;}).then(function(){setTimeout(pollRadio,500);});
+}
+draw();poll();pollRadio();setInterval(draw,33);
 </script></body></html>
 )HTML");

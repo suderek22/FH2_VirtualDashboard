@@ -1,4 +1,4 @@
-# VirtualDashboard v1.4.0
+# VirtualDashboard v1.5.0
 
 A mod for Forza Horizon 2 (Azimuth 1.0.0.64) that serves a live dashboard on your local network. Open it on your phone or tablet to see speed, RPM, gear and more while you drive.
 
@@ -79,3 +79,14 @@ Created by suderek. [Visit FH2mods](https://fh2mods.com/)
 
 
 
+
+## 1.5.0 development telemetry
+
+- `/api` retains the browser's legacy fields and adds sample identity, ignition and fuel readings.
+- `/api/hardware` shares the vehicle sample ID and timestamp, with compact JSON for external gauges.
+- `/api/radio` reads station selection and observes title and artist changes from the native HUD. Track fields can remain null until the game publishes them. Track identity, album and playback details are currently unavailable.
+- `/api/info` reports the schema version, configured intervals and vehicle expiry.
+
+VirtualDashboard reads the effective native cockpit power output when it is freshly available and uses the native presentation flag otherwise. Check `ignitionSource` to see which reading was available. Cockpit power can stay off through cranking. `engineRunning` is an RPM observation (at least 300 RPM) while `engineStarting` is null until a confirmed source exists. `fuelLevel` is the normalized native cockpit fuel gauge in percent.
+
+Optional INI settings under `[VirtualDashboard]` are `TelemetryIntervalMs=30`, `RadioIntervalMs=500` and `HardwareAPI=1`. Vehicle telemetry expires after 250 ms without a fresh HUD sample, including menus where the HUD stops updating.
