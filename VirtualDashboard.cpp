@@ -41,16 +41,11 @@ constexpr char kSettingKey[] = "DashEnabled";
 // Inside the HUD speedometer update: rax = car-state object, rdi = HUD
 // element, [rdi+0xE8] = the car it shows. Runs on the game thread.
 constexpr std::uintptr_t kHudHookRva = 0x783E67;
-// The game options service owns the active synced settings. Menu scopes
-// copy these settings into separate objects while applying changes.
-constexpr std::uintptr_t kGameOptionsService = 0x34D6348;
-constexpr std::uintptr_t kActiveGameOptions = 0xB0;
-constexpr std::uintptr_t kSyncedOptionsVtable = 0x2F45848;
-constexpr std::uintptr_t kGameOptionsVtable = 0x2D36810;
-constexpr std::uintptr_t kScopedOptionsVtable = 0x2C47C10;
-constexpr std::uintptr_t kBrakingOption = 0x168;
-constexpr std::uintptr_t kStabilityOption = 0x1A8;
-constexpr std::uintptr_t kTractionOption = 0x1C8;
+// The local profile stores the values shown in Difficulty under Main.
+constexpr std::uintptr_t kProfileManager = 0x34B3E18;
+constexpr std::uintptr_t kProfileManagerVtable = 0x2C62A40;
+constexpr std::uintptr_t kLocalProfileVtable = 0x2C62BF0;
+constexpr std::uintptr_t kProfilePropertyValueVtable = 0x2E7ABC0;
 constexpr std::uintptr_t kControllerUpdateCall = 0x226893;
 constexpr std::uintptr_t kLocalPlayer = 0x21E0C0;
 constexpr std::uintptr_t kGetPlayerCar = 0x2DA060;
@@ -185,22 +180,59 @@ void read_assists(const void* state, Telemetry& sample) {
     }
 }
 
-void read_difficulty_options(Telemetry& sample) {
-    __try {
-        const auto* service = *reinterpret_cast<const std::uint8_t* const*>(g_exe + kGameOptionsService);
-        if (!service) return;
-        const auto* options = *reinterpret_cast<const std::uint8_t* const*>(service + kActiveGameOptions);
-        if (!options) return;
-        const auto* vtable = *reinterpret_cast<const std::uint8_t* const*>(options);
-        if (vtable != g_exe + kSyncedOptionsVtable &&
-            vtable != g_exe + kGameOptionsVtable && vtable != g_exe + kScopedOptionsVtable) return;
+// Match the native property's unsigned hash ordering and check the actual name.
+const std::uint8_t* profile_property(const void* map, std::uint32_t hash, const char* name) {
+    if (!map) return nullptr;
+    const auto* header = *reinterpret_cast<const std::uint8_t* const*>(
+        static_cast<const std::uint8_t*>(map) + 8);
+    if (!header) return nullptr;
+    auto* node = *reinterpret_cast<const std::uint8_t* const*>(header + 8);
+    for (int depth = 0; node && node != header && depth < 32; ++depth) {
+        if (node[0x19]) break;
+        const auto key = *reinterpret_cast<const std::uint32_t*>(node + 0x28);
+        if (key == hash) {
+            const auto* value = node + 0x78;
+            if (std::memcmp(node + 0x2C, name, std::strlen(name) + 1) != 0 ||
+                *reinterpret_cast<const void* const*>(value) != g_exe + kProfilePropertyValueVtable)
+                return nullptr;
+            return value;
+        }
+        node = *reinterpret_cast<const std::uint8_t* const*>(node + (key < hash ? 0x10 : 0));
+    }
+    return nullptr;
+}
 
-        const auto braking = options[kBrakingOption];
-        const auto traction = options[kTractionOption];
-        const auto stability = *reinterpret_cast<const int*>(options + kStabilityOption);
-        if (braking <= 2) sample.braking_option = braking;
-        if (traction <= 1) sample.traction_option = traction;
-        if (stability == 0 || stability == 1) sample.stability_option = stability;
+int difficulty_enum(const void* map, std::uint32_t hash, const char* name, unsigned maximum) {
+    const auto* value = profile_property(map, hash, name);
+    if (!value || *reinterpret_cast<const std::uint32_t*>(value + 0x10) != 1) return -1;
+    const auto selection = *reinterpret_cast<const std::uint32_t*>(value + 8);
+    return selection <= maximum ? static_cast<int>(selection) : -1;
+}
+
+void read_difficulty_options(Telemetry& sample) {
+    using Bytes = const std::uint8_t*;
+    __try {
+        const auto manager = *reinterpret_cast<const Bytes*>(g_exe + kProfileManager);
+        if (!manager || *reinterpret_cast<const Bytes*>(manager) != g_exe + kProfileManagerVtable ||
+            !*reinterpret_cast<const std::size_t*>(manager + 0x40)) return;
+
+        // Follow the same first-local-profile path as the game's profile getter.
+        const auto records = *reinterpret_cast<const Bytes*>(manager + 0x38);
+        if (!records) return;
+        const auto record = *reinterpret_cast<const Bytes*>(records);
+        if (!record) return;
+        const auto profile = *reinterpret_cast<const Bytes*>(record + 0x10);
+        if (!profile || *reinterpret_cast<const Bytes*>(profile) != g_exe + kLocalProfileVtable) return;
+
+        const auto tree = *reinterpret_cast<const Bytes*>(profile + 0x328);
+        if (!tree || !tree[0x38]) return;
+        const auto root = *reinterpret_cast<const Bytes*>(tree + 0x20);
+        const auto main = profile_property(root, 0x23C588F9, "Main");
+        if (!main || *reinterpret_cast<const std::uint32_t*>(main + 0x10) != 15) return;
+        const auto settings = *reinterpret_cast<const Bytes*>(main + 8);
+        sample.braking_option = difficulty_enum(settings, 0x42018771, "Braking", 2);
+        sample.traction_option = difficulty_enum(settings, 0x515DC534, "TractionControl", 1);
+        sample.stability_option = difficulty_enum(settings, 0xDE8DC575, "StabilityControl", 1);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
     }
 }
@@ -413,9 +445,9 @@ void publish(const Telemetry& t, std::uint64_t now, bool held = false) {
             json.null("brakingMode");
             json.null("absEnabled");
         } else {
-            constexpr const char* braking_modes[]{"abs_on", "abs_off", "assisted"};
+            constexpr const char* braking_modes[]{"assisted", "abs_on", "abs_off"};
             json.text("brakingMode", braking_modes[t.braking_option]);
-            json.boolean("absEnabled", t.braking_option != 1);
+            json.boolean("absEnabled", t.braking_option != 2);
         }
         if (t.traction_option < 0) json.null("tcsEnabled");
         else json.boolean("tcsEnabled", t.traction_option == 0);

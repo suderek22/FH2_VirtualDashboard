@@ -29,7 +29,7 @@ Forza Horizon 2 has no turn signals of its own. The ones in this game come from 
 - Reverse is -1, Neutral is 0, and gearRaw preserves the original game value. Manual and emergency hazards use the same indicator.
 - The ignition-start sweep begins at zero, and RPM stays at zero with the engine off.
 - Optional Engine Control telemetry includes wipers, cruise, parking sensors, transmission mode, cranking and other assist states.
-- ABS, traction control and STM fields now read the active game difficulty settings. Hardware can use false to light an off-warning icon.
+- ABS, traction control and STM fields now read the local player profile used by the Difficulty menu. Hardware can use false to light an off-warning icon.
 
 - Nitro gauge: pink, four even sections, left of the speedometer. It reads the tank from FnFNitro 1.4.0 (optional; the gauge stays hidden if FnFNitro is not installed).
 - Empty tank: the gauge shows a red outline. It pulses for 2 seconds when the tank runs out (or until it refills), then stays solid while the tank is empty.
