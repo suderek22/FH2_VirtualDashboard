@@ -84,7 +84,7 @@ Created by suderek. [Visit FH2mods](https://fh2mods.com/)
 
 - /api and /api/hardware report gear as -1 for Reverse, 0 for Neutral, and the forward gear number otherwise. gearDisplay is the matching display label and gearRaw preserves the original game value.
 - /api/hardware shares the vehicle sample ID and timestamp, with compact JSON for external gauges.
-- /api/radio reads station selection and observes title and artist changes from the native HUD. When the game announces a title with no artist, an unambiguous station/title match in the installed RadioInfo_EN.xml supplies the artist, sound key and catalog duration. Elapsed time and live playback status are unavailable.
+- /api/radio reads station selection and observes title and artist changes from the native HUD. When the game announces a title with no artist, an unambiguous station/title match in the installed RadioInfo_EN.xml supplies the artist, sound key and catalog duration. For the stock music stream, elapsedSeconds comes from the game playhead, and playing reflects the native playback and pause state. Unsupported streams or unavailable readings use null.
 - /api/info reports the schema version, configured intervals and freshness settings.
 
 VirtualDashboard reads the effective native cockpit power output when freshly available. Check ignitionSource for the reading in use. fuelLevel is the normalized native cockpit fuel gauge in percent.

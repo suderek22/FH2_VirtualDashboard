@@ -501,7 +501,10 @@ void publish_radio(const RadioSample& sample, std::uint64_t now, bool held = fal
     radio.null("album");
     if (sample.durationSeconds > 0) radio.number("durationSeconds", sample.durationSeconds);
     else radio.null("durationSeconds");
+    if (sample.elapsedMs >= 0) radio.number("elapsedSeconds", sample.elapsedMs / 1000.0);
+    else radio.null("elapsedSeconds");
     if (g_radio_valid && !sample.enabled) radio.boolean("playing", false);
+    else if (sample.playing >= 0) radio.boolean("playing", sample.playing != 0);
     else radio.null("playing");
     json.object("radio", radio);
     g_radio_json = json.finish();

@@ -143,6 +143,99 @@ void guarded_selection(RadioSample& sample) {
     }
 }
 
+// The stock RadioPlayer has four streams. Slot zero is the music stream;
+// its native update caches the FMOD timeline position in milliseconds.
+constexpr std::uintptr_t kRadioSystemGlobal = 0x365D410;
+constexpr std::uintptr_t kRadioSystemVtable = 0x2E76818;
+constexpr std::uintptr_t kRadioPlayerVtable = 0x2E765B0;
+constexpr std::uintptr_t kRadioStationVtable = 0x2E76780;
+constexpr std::uintptr_t kMusicStreamVtable = 0x2E76220;
+constexpr std::uintptr_t kMusicSampleVtable = 0x2E74EF8;
+constexpr std::uintptr_t kGetPaused = 0x1A98560;
+constexpr std::uintptr_t kGetPlaybackState = 0x1A98630;
+bool playback_queries_available = false;
+
+using Bytes = const std::uint8_t*;
+
+bool has_vtable(Bytes object, std::uintptr_t vtable) {
+    return object && read<Bytes>(object, 0) == game_base + vtable;
+}
+
+bool copy_game_string(Bytes object, std::array<char, 256>& out) {
+    const auto length = read<std::size_t>(object, 0x10);
+    const auto capacity = read<std::size_t>(object, 0x18);
+    if (!length || length >= out.size() || length > capacity) return false;
+    const auto* str = capacity >= 16 ? read<const char*>(object, 0) :
+                                      reinterpret_cast<const char*>(object);
+    if (!str || str[length] || std::memchr(str, 0, length) ||
+        !MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, str, static_cast<int>(length), nullptr, 0))
+        return false;
+    std::memcpy(out.data(), str, length);
+    return true;
+}
+
+bool read_native_music(const RadioSample& selected, RadioSample& music) {
+    __try {
+        const auto system = read<Bytes>(game_base, kRadioSystemGlobal);
+        if (!has_vtable(system, kRadioSystemVtable)) return false;
+        const auto player = read<Bytes>(system, 0x48);
+        if (!has_vtable(player, kRadioPlayerVtable)) return false;
+        const auto station = read<Bytes>(player, 0x48);
+        if (!has_vtable(station, kRadioStationVtable)) return false;
+        if (!copy_game_string(station + 0xE0, music.station) ||
+            music.station != selected.stationId) return false;
+
+        const auto stream = read<Bytes>(player, 8);
+        if (!has_vtable(stream, kMusicStreamVtable)) return false;
+        const auto event = read<void*>(stream, 0x10);
+        const auto sample = read<Bytes>(stream, 0x30);
+        const auto state = read<int>(stream, 0x20);
+        if (!event || !has_vtable(sample, kMusicSampleVtable) || state != 3) return false;
+        const auto data = read<Bytes>(sample, 8);
+        if (!data) return false;
+        std::array<char, 256> event_name{};
+        if (!copy_game_string(data + 0x20, event_name) ||
+            std::strcmp(event_name.data(), "/Master/Radio/Track") != 0 ||
+            !copy_game_string(data, music.trackId) ||
+            !copy_game_string(data + 0x40, music.title)) return false;
+        copy_game_string(data + 0x60, music.artist);
+
+        const int position = read<int>(stream, 0x2C);
+        const int duration = read<int>(data, 0x8C);
+        if (duration > 0) music.durationSeconds = duration / 1000.0f;
+        if (position >= 0 && duration > 0 && position <= duration) music.elapsedMs = position;
+
+        if (playback_queries_available) {
+            unsigned char paused = 0;
+            int playback = -1;
+            using GetPaused = int (*)(void*, unsigned char*);
+            using GetPlayback = int (*)(void*, int*);
+            if (reinterpret_cast<GetPaused>(game_base + kGetPaused)(event, &paused) == 0 &&
+                reinterpret_cast<GetPlayback>(game_base + kGetPlaybackState)(event, &playback) == 0 &&
+                playback >= 0 && playback <= 4) {
+                music.playing = playback == 0 && !paused;
+            }
+        }
+        // The mixer can move to another track while the HUD thread samples it.
+        return read<Bytes>(system, 0x48) == player && read<Bytes>(player, 0x48) == station &&
+               read<Bytes>(player, 8) == stream && read<void*>(stream, 0x10) == event &&
+               read<Bytes>(stream, 0x30) == sample && read<int>(stream, 0x20) == state;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool verify_playback_queries(const std::uint8_t* game) {
+    constexpr std::uint8_t prologue[]{0x48, 0x89, 0x5C, 0x24, 0x18, 0x48, 0x89, 0x74,
+                                       0x24, 0x20, 0x57, 0x48, 0x81, 0xEC, 0x40, 0x01, 0, 0};
+    __try {
+        return std::memcmp(game + kGetPaused, prologue, sizeof prologue) == 0 &&
+               std::memcmp(game + kGetPlaybackState, prologue, sizeof prologue) == 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
 void read_hud_text(const void* control, std::uintptr_t offset, std::array<char, 256>& output) {
     __try {
         const auto field = read<const void*>(control, offset);
@@ -218,6 +311,7 @@ bool verify_radio_getter(const std::uint8_t* game) {
 bool install_radio_observer(const FH2ModApi* api, FH2Mod* mod, const std::uint8_t* game) {
     if (!verify_radio_getter(game)) return false;
     load_catalog(api->game_dir);
+    playback_queries_available = verify_playback_queries(game);
     game_base = game;
     if (api->hook_call) {
         ObserveProperty<kArtistChanged>::install(api, mod);
@@ -231,10 +325,17 @@ RadioSample read_radio() {
     RadioSample sample;
     if (!game_base) return sample;
     guarded_selection(sample);
+    RadioSample music;
+    const bool native_track = sample.enabled && read_native_music(sample, music);
     std::lock_guard lock(metadata_mutex);
     if (sample.stationId != previous_station) {
         if (sample.stationId != metadata.station || !sample.enabled) metadata = {};
         previous_station = sample.stationId;
+    }
+    if (native_track) {
+        music.stationId = sample.stationId;
+        music.enabled = true;
+        return music;
     }
     if (sample.enabled) {
         sample.station = sample.stationId;

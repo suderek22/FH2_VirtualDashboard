@@ -139,3 +139,5 @@ The optional Engine Control v1 snapshot provides private assist state for the ma
 HUD-independent sampling uses a signature-checked controller callback and a fresh game-thread local-car reference. HUD reads take precedence when available. sampleSource identifies the active path. The effective native hazard path and optional Engine Control state both feed hazardLights and legacy ind; there is no separate emergency hazard output.
 
 Configured assist values are read from native game options and exposed as absEnabled, tcsEnabled and stmEnabled. The brakingMode field distinguishes ABS on, ABS off and assisted braking. Menu settings and the legacy runtime getters are independent readings.
+
+For the stock music stream, the native sample provides title, artist, sound key, duration and the song playhead. The playhead and FMOD playback observation follow the matching selected station. Other radio sources can continue using HUD metadata, with unavailable playback fields set to null.

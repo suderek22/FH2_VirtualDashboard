@@ -10,6 +10,7 @@
 - Optional Engine Control telemetry includes wipers, cruise, parking sensors, transmission mode, cranking and other assist states.
 - ABS, traction control and STM fields now read the local player profile used by the Difficulty menu. Hardware can use false to light an off-warning icon.
 - Added foreground keyboard state and press counters to /api/hardware for eight hardware control keys.
+- Added the native music playhead and playback state to /api/radio.
 
 - Nitro gauge: pink, four even sections, left of the speedometer. It reads the tank from FnFNitro 1.4.0 (optional; the gauge stays hidden if FnFNitro is not installed).
 - Empty tank: the gauge shows a red outline. It pulses for 2 seconds when the tank runs out (or until it refills), then stays solid while the tank is empty.
