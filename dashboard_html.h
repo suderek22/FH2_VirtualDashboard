@@ -34,7 +34,7 @@ td:last-child{text-align:right;font-variant-numeric:tabular-nums;color:#8fd3ff}
 <script>
 )HTML") +
     std::string(R"HTML(
-var d=null,mph=false,spdMax=300,ok=false,lastCar='',lastLim=0,testStart=0;
+var d=null,mph=false,spdMax=300,ok=false,lastCar='',lastLim=0,lastIgnition='',testStart=0;
 var testDown=false,turboSeen=false,nitroPrev=-1,pulseStart=0,layout=0,shownLayout=-1;
 function nitroOn(){return ok&&d&&d.valid&&d.shownitro&&d.nitro>=0;}
 function turboOn(){return ok&&d&&d.valid&&d.showturbo&&turboSeen;}
@@ -314,7 +314,13 @@ function rows(v){
 function poll(){
  fetch('/api',{cache:'no-store'}).then(function(r){return r.json();}).then(function(j){
   d=j;ok=true;if(j.layout!==undefined)layout=j.layout|0;
-  if(j.valid&&(j.car!==lastCar||j.limiter!==lastLim)){lastCar=j.car;lastLim=j.limiter;spdMax=300;testStart=Date.now();turboSeen=false;}
+  if(j.valid&&!j.stale){
+   var carChanged=j.car!==lastCar||j.limiter!==lastLim;
+   if(carChanged){lastCar=j.car;lastLim=j.limiter;spdMax=300;turboSeen=false;}
+   if(j.ignitionState==='off')testStart=0;
+   else if(carChanged||(lastIgnition==='off'&&j.ignitionState==='on'))testStart=Date.now();
+   if(j.ignitionState==='off'||j.ignitionState==='on')lastIgnition=j.ignitionState;
+  }
   if(j.valid&&Math.abs(j.boost)>0.01)turboSeen=true;
   if(j.valid&&j.nitro>=0){
    if(j.nitro<=0&&nitroPrev>0)pulseStart=Date.now();

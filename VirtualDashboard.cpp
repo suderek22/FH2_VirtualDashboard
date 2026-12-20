@@ -41,6 +41,11 @@ constexpr char kSettingKey[] = "DashEnabled";
 // Inside the HUD speedometer update: rax = car-state object, rdi = HUD
 // element, [rdi+0xE8] = the car it shows. Runs on the game thread.
 constexpr std::uintptr_t kHudHookRva = 0x783E67;
+constexpr std::uintptr_t kControllerUpdateCall = 0x226893;
+constexpr std::uintptr_t kLocalPlayer = 0x21E0C0;
+constexpr std::uintptr_t kGetPlayerCar = 0x2DA060;
+constexpr std::uintptr_t kCarVtable = 0x2C5CB80;
+constexpr std::uintptr_t kEffectiveHazardSite = 0xF5CA66;
 constexpr std::uintptr_t kHudCarOffset = 0xE8;
 constexpr std::uintptr_t kSignalOffset = 0x51BB; // car -> 3 bytes: hazards, left, right signal on
 constexpr std::uintptr_t kNameOffset = 0x350;    // car -> media name string
@@ -74,6 +79,7 @@ constexpr std::uintptr_t kVtAbs = 0x708, kVtTcs = 0x710, kVtStm = 0x718;
 
 struct Telemetry {
     bool valid = false;
+    bool via_controller = false;
     char car[64] = {};
     float rpm = 0, redline = 0, limiter = 0, brake = 0, throttle = 0, steer = 0, speed = 0;
     float pos[3] = {};
@@ -107,7 +113,9 @@ std::string g_json, g_hardware_json, g_radio_json;
 std::uint64_t g_session_start = 0;
 std::string g_session_id;
 std::uint64_t g_sequence = 0, g_radio_sequence = 0;
-std::uint64_t g_last_sample = 0, g_last_radio = 0;
+std::uint64_t g_last_sample = 0, g_last_radio = 0, g_last_hud = 0;
+using ControllerUpdate = void (*)(void*, float);
+ControllerUpdate g_original_controller_update = nullptr;
 std::uint64_t g_cockpit_observed = 0;
 int g_cockpit_power = -1;
 int g_telemetry_interval = 30, g_radio_interval = 500;
@@ -308,7 +316,6 @@ void add_engine_control(JsonObject& json, const engine_telemetry::Snapshot& samp
     optional_number("parkingSensorRearGap", sample.parkingRearGap);
     optional_bool("launchControlArmed", sample.launchArmed);
     optional_bool("emergencyBrakingSignal", sample.emergencyBraking);
-    optional_bool("emergencyHazards", sample.emergencyHazards);
 }
 
 // Both vehicle endpoints share one sequence and observation time.
@@ -332,7 +339,9 @@ void publish(const Telemetry& t, std::uint64_t now, bool held = false) {
     }
     // The drivetrain RPM may persist after presentation switches off. Publish
     // running only as an RPM-based observation independent of the ignition flag.
-    if (t.valid && (engine_phase == 0 || engine_phase == 2)) {
+    const bool engine_off = engine_phase == 0 || (ignition == 0 && engine_phase != 2);
+    const float rpm = engine_off ? 0.0f : clean(t.rpm) * 9.5492966f;
+    if (t.valid && (engine_off || engine_phase == 2)) {
         json.boolean("engineRunning", false);
     } else if (t.valid && std::isfinite(t.rpm) && t.rpm >= 0.0f) {
         json.boolean("engineRunning", t.rpm >= 300.0f / 9.5492966f);
@@ -350,7 +359,8 @@ void publish(const Telemetry& t, std::uint64_t now, bool held = false) {
     if (t.valid) {
         json.text("car", t.car);
         json.number("speed", clean(t.speed));
-        json.number("rpm", clean(t.rpm) * 9.5492966f);
+        json.text("sampleSource", t.via_controller ? "controller" : "hud");
+        json.number("rpm", rpm);
         json.number("redline", clean(t.redline) * 9.5492966f);
         json.number("limiter", clean(t.limiter) * 9.5492966f);
         json.number("gear", decoded_gear);
@@ -364,6 +374,7 @@ void publish(const Telemetry& t, std::uint64_t now, bool held = false) {
         json.number("steer", clean(t.steer));
         json.number("lights", t.lights);
         json.number("ind", t.ind);
+        json.boolean("hazardLights", t.ind == 3);
         json.number("abs", t.abs);
         json.number("tcs", t.tcs);
         json.number("stm", t.stm);
@@ -374,7 +385,7 @@ void publish(const Telemetry& t, std::uint64_t now, bool held = false) {
 
     if (t.valid) {
         json.number("torque", clean(t.torque));
-        json.number("power", clean(t.torque) * clean(t.rpm) / 1000.0f);
+        json.number("power", engine_off ? 0.0f : clean(t.torque) * clean(t.rpm) / 1000.0f);
         json.number("x", clean(t.pos[0]));
         json.number("y", clean(t.pos[1]));
         json.number("z", clean(t.pos[2]));
@@ -499,12 +510,8 @@ void invalidate(std::uint64_t now) {
     g_last_radio = 0;
 }
 
-void hud_hook(FH2Context* ctx, void*) {
-    if (!g_enabled.load()) return;
-    std::lock_guard lock(g_sample_mutex);
-    const auto now = GetTickCount64();
-    const auto* state = reinterpret_cast<const void*>(ctx->rax);
-    const auto* car = hud_car(reinterpret_cast<const void*>(ctx->rdi));
+void collect_vehicle(const void* car, const void* state, std::uint64_t now, bool via_controller) {
+    if (!car || !state) return;
     const bool changed = car != g_car || state != g_car_state;
     if (!changed && now - g_last_sample < static_cast<unsigned>(g_telemetry_interval)) return;
     Telemetry t;
@@ -512,6 +519,8 @@ void hud_hook(FH2Context* ctx, void*) {
         if (!g_hold_telemetry.load()) invalidate(now);
         return;
     }
+    if (!via_controller) g_last_hud = now;
+    t.via_controller = via_controller;
     if (changed) {
         g_sig_seen = {};
         g_cockpit_observed = 0;
@@ -528,6 +537,7 @@ void hud_hook(FH2Context* ctx, void*) {
     fill_world(t);
     t.nitro = read_nitro();
     t.engine_control_sample = read_engine_control(car, t.engine_control);
+    if (t.engine_control_sample && t.engine_control.emergencyHazards > 0) t.ind = 3;
     g_last_vehicle = t;
     publish(t, now);
     if (g_radio_held || !g_last_radio || now - g_last_radio >= static_cast<unsigned>(g_radio_interval)) {
@@ -540,6 +550,90 @@ void hud_hook(FH2Context* ctx, void*) {
         logf("Reading telemetry from %s (red zone %.0f rpm, limiter %.0f rpm).", t.car,
              clean(t.redline) * 9.5492966f, clean(t.limiter) * 9.5492966f);
     }
+}
+
+void hud_hook(FH2Context* ctx, void*) {
+    if (!g_enabled.load()) return;
+    std::lock_guard lock(g_sample_mutex);
+    const auto now = GetTickCount64();
+    const auto* state = reinterpret_cast<const void*>(ctx->rax);
+    const auto* car = hud_car(reinterpret_cast<const void*>(ctx->rdi));
+    collect_vehicle(car, state, now, false);
+}
+
+// Match the local player's live car each time, holding its game reference through collection.
+void collect_local_vehicle(std::uint64_t now) {
+    using LocalPlayer = void* (*)(void*, int);
+    using GetCar = void* (*)(void*, const std::uint8_t**);
+    using Release = void (*)(const void*);
+    const std::uint8_t* car = nullptr;
+    Release release = nullptr;
+    __try {
+        const auto manager = *reinterpret_cast<void* const*>(g_exe + kWorldRoot);
+        if (!manager) return;
+        const auto player = reinterpret_cast<LocalPlayer>(g_exe + kLocalPlayer)(manager, 0);
+        if (!player) return;
+        reinterpret_cast<GetCar>(g_exe + kGetPlayerCar)(player, &car);
+        if (!car) return;
+        const auto* vtable = *reinterpret_cast<const std::uint8_t* const*>(car);
+        if (!vtable) return;
+        release = *reinterpret_cast<const Release*>(vtable + 0x18);
+        if (vtable == g_exe + kCarVtable) {
+            const auto* state = *reinterpret_cast<void* const*>(car + kStateOffset);
+            collect_vehicle(car, state, now, true);
+        }
+    } __finally {
+        if (release) release(car);
+    }
+}
+
+void sample_from_controller(std::uint64_t now) {
+    __try {
+        collect_local_vehicle(now);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        // A transition can invalidate the native player lookup between ticks.
+    }
+}
+
+void controller_update(void* manager, float frame_seconds) {
+    g_original_controller_update(manager, frame_seconds);
+    if (!g_enabled.load() || !std::isfinite(frame_seconds) || frame_seconds <= 0.0f) return;
+    std::lock_guard lock(g_sample_mutex);
+    const auto now = GetTickCount64();
+    if (g_last_hud && now - g_last_hud < 100) return;
+    if (now - g_last_sample < static_cast<unsigned>(g_telemetry_interval)) return;
+    sample_from_controller(now);
+}
+
+void effective_hazard_observer(FH2Context* ctx, void*) {
+    if (!(ctx->rax & 0xFF)) return;
+    std::unique_lock lock(g_sample_mutex, std::try_to_lock);
+    if (lock && g_car && reinterpret_cast<const void*>(ctx->rdi) == g_car)
+        g_sig_seen[0] = GetTickCount64();
+}
+
+bool native_bytes_match(std::uintptr_t rva, const void* expected, std::size_t count) {
+    __try {
+        return std::memcmp(g_exe + rva, expected, count) == 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool install_controller_hook() {
+    constexpr std::uint8_t after_call[]{0x48, 0x8B, 0x0D, 0xA9, 0xFA, 0x2A, 0x03};
+    constexpr std::uint8_t player[]{0x48, 0x8B, 0x49, 0x48, 0x48, 0x85, 0xC9, 0x0F,
+                                    0x85, 0x53, 0x34, 0x0C, 0, 0x33, 0xC0, 0xC3};
+    constexpr std::uint8_t car[]{0x48, 0x89, 0x5C, 0x24, 8, 0x48, 0x89, 0x6C,
+                                 0x24, 0x10, 0x48, 0x89, 0x74, 0x24, 0x18, 0x57};
+    if (!g_api->hook_call ||
+        !native_bytes_match(kControllerUpdateCall + 5, after_call, sizeof after_call) ||
+        !native_bytes_match(kLocalPlayer, player, sizeof player) ||
+        !native_bytes_match(kGetPlayerCar, car, sizeof car)) return false;
+    auto* hook = g_api->hook_call(g_mod, "VirtualDashboard: controller telemetry fallback",
+                                 g_exe + kControllerUpdateCall, reinterpret_cast<void*>(controller_update),
+                                 reinterpret_cast<void**>(&g_original_controller_update));
+    return hook && g_api->enable_hooks(g_mod, hook);
 }
 
 void watchdog() {
@@ -606,9 +700,17 @@ void install_hook() {
     }
     FH2Hook* h = g_api->hook_instruction(g_mod, "VirtualDashboard: HUD speedometer update",
                                          g_exe + kHudHookRva, hud_hook, nullptr);
-    if (!h || !g_api->enable_hooks(g_mod, h)) {
-        logf("Could not install the HUD hook.");
-        return;
+    const bool hud_available = h && g_api->enable_hooks(g_mod, h);
+    const bool controller_available = install_controller_hook();
+    logf("Vehicle telemetry hooks: HUD %s, controller %s.",
+         hud_available ? "active" : "unavailable", controller_available ? "active" : "unavailable");
+    if (!hud_available && !controller_available) return;
+
+    constexpr std::uint8_t hazard_code[]{0xC5, 0xFA, 0x11, 0x44, 0x24, 0x50};
+    if (native_bytes_match(kEffectiveHazardSite, hazard_code, sizeof hazard_code)) {
+        auto* hook = g_api->hook_instruction(g_mod, "VirtualDashboard: effective hazards",
+            g_exe + kEffectiveHazardSite, effective_hazard_observer, nullptr);
+        if (hook) g_api->enable_hooks(g_mod, hook);
     }
     auto* observer_site = g_exe + kAfterCockpitPowerStore;
     if (cockpit_observer_site_matches(observer_site)) {
